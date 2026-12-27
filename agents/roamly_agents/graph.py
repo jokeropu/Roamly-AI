@@ -262,6 +262,18 @@ def build_graph(
     async def weather_work(trip: TripRequest, search: Any, m: Meter) -> None:
         await search("get_weather", {})
 
+    async def activities_work(trip: TripRequest, search: Any, m: Meter) -> None:
+        asked = set()
+
+        async def noted(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+            asked.add(args.get("category"))
+            return await search(tool, args)
+
+        await brain.find_activities(trip, noted, m)
+        # The forecast is not known yet, so there must be somewhere to go when it rains.
+        if "museums" not in asked:
+            await search("search_places", {"category": "museums"})
+
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
         trip, results, m = TripRequest(**state["trip"]), state.get("results", []), meter(state)
@@ -353,7 +365,7 @@ def build_graph(
     g.add_node("flights", specialist("flights", brain.find_flights))
     g.add_node("stays", specialist("stays", brain.find_stays))
     g.add_node("weather", specialist("weather", weather_work))
-    g.add_node("activities", specialist("activities", brain.find_activities))
+    g.add_node("activities", specialist("activities", activities_work))
     g.add_node("itinerary", itinerary)
     g.add_node("costs", costs)
     g.add_node("reviewer", reviewer)
