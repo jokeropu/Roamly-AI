@@ -401,7 +401,7 @@ class SampleBrain:
             [p for p in places if p["category"] != "food"],
             [p for p in places if p["category"] == "food"],
         )
-        slower = any(re.search(r"\b(slow\w*|relax\w*|less walking)\b", c, re.I) for c in trip.changes)
+        slower = any(re.search(r"\b(slow\w*|relax\w*|less walking)\b", c, re.I) for c in [*trip.changes, *trip.needs])
         better = any(re.search(r"\b(better|nicer)\s+hotel\b", c, re.I) for c in trip.changes)
         days = []
         for i, date in enumerate(trip.dates()):

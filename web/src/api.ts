@@ -70,7 +70,7 @@ export type PlanItem = {
   kind: string;
   note: string;
   checked: boolean;
-  place: { name: string; address: string } | null;
+  place: { name: string; address: string; lat: number; lon: number } | null;
 };
 export type Plan = {
   title: string;
@@ -93,7 +93,10 @@ export type Plan = {
 };
 export type PlanVersion = { id: string; version: number; plan: Plan; created_at: string };
 export type VersionInfo = { id: string; version: number; change: string | null; created_at: string };
-export type TripDetail = { trip: Trip; run: Run | null; plan: PlanVersion | null; versions: VersionInfo[] };
+export type TripDetail = { trip: Trip; run: Run | null; plan: PlanVersion | null; versions: VersionInfo[]; share: Share | null };
+export type Share = { token: string; version: number };
+export type Preferences = { home_city: string; diet: string; pace: string; budget_style: string; needs: string };
+export type MapSettings = { tiles: string; credit: string };
 export type Usage = { plans: number; plans_limit: number; limited: boolean };
 export type RunEvent = {
   seq: number;
@@ -141,6 +144,13 @@ export const api = {
   approve: (planId: string) => call<null>("POST", `/plans/${planId}/decision`, { action: "approve" }),
   revise: (planId: string, change: string) =>
     call<{ run_id: string }>("POST", `/plans/${planId}/decision`, { action: "revise", change }),
+  sharePlan: (planId: string) => call<Share>("POST", `/plans/${planId}/share`),
+  stopSharing: (tripId: string) => call<null>("DELETE", `/trips/${tripId}/share`),
+  shared: (token: string) => call<{ plan: Plan }>("GET", `/shared/${encodeURIComponent(token)}`).then((r) => r.plan),
+  preferences: () => call<Preferences>("GET", "/preferences"),
+  savePreferences: (p: Preferences) => call<Preferences>("PUT", "/preferences", p),
+  deletePreferences: () => call<null>("DELETE", "/preferences"),
+  map: () => call<MapSettings>("GET", "/map"),
   usage: () => call<Usage>("GET", "/usage"),
   cancel: (runId: string) => call<null>("POST", `/runs/${runId}/cancel`),
 };
