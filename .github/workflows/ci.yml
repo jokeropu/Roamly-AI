@@ -46,6 +46,20 @@ jobs:
       - run: uv run mypy roamly_agents
       - run: uv run pytest
 
+  windows-setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env in Windows PowerShell
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+          $text = [IO.File]::ReadAllText("$PWD\.env")
+          $names = 'POSTGRES_PASSWORD', 'AGENT_DB_PASSWORD', 'AGENT_TOKEN', 'TOOLS_TOKEN'
+          foreach ($n in $names) { if ($text -notmatch "(?m)^$n=[0-9a-f]{48}$") { throw "$n was not set" } }
+          if ([IO.File]::ReadAllBytes("$PWD\.env")[0] -ne 35) { throw 'unexpected byte order mark' }
+          if ([IO.File]::ReadAllText("$PWD\db\init.sh").Contains("`r")) { throw 'init.sh has Windows line endings' }
+
   end-to-end:
     runs-on: ubuntu-latest
     steps:

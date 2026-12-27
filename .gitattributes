@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers, so they need Linux line endings even on Windows.
+* text=auto
+*.sh text eol=lf
+*.png binary
