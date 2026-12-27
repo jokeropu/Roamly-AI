@@ -1,11 +1,11 @@
-import type { Flight, Plan, Weather } from "./api";
+import type { Costs, Flight, Hotel, Plan, Weather } from "./api";
 
 const day = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-const money = (n: number, currency: string) => {
+const money = (n: number, currency: string, digits = 0) => {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
+    return new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
   } catch {
     return `${n} ${currency}`;
   }
@@ -40,14 +40,87 @@ function FlightRow({ f }: { f: Flight }) {
   );
 }
 
+function HotelRow({ h }: { h: Hotel }) {
+  const facts = [
+    h.stars ? `${h.stars} stars` : "",
+    h.rating ? `rated ${h.rating.toFixed(1)}` : "",
+    h.room,
+    h.board,
+    h.refundable ? "refundable" : "not refundable",
+  ].filter(Boolean);
+  return (
+    <div className="flight">
+      <div>
+        <strong>{h.name}</strong> <span className="quiet">{h.address}</span>
+        <div>{facts.join(" · ")}</div>
+      </div>
+      <div className="price">
+        <strong>{money(h.total, h.currency)}</strong>
+        <span className="quiet">
+          {h.nights} {h.nights === 1 ? "night" : "nights"}, {h.rooms} {h.rooms === 1 ? "room" : "rooms"}
+        </span>
+        {h.pay_at_hotel > 0 && <span className="quiet">plus {money(h.pay_at_hotel, h.currency)} at the hotel</span>}
+      </div>
+    </div>
+  );
+}
+
+function CostTable({ c }: { c: Costs }) {
+  const over = c.budget !== null && (c.left ?? 0) < 0;
+  return (
+    <section>
+      <h2>Costs</h2>
+      <table className="costs">
+        <tbody>
+          {c.lines.map((l) => (
+            <tr key={l.kind}>
+              <th scope="row">
+                {l.label}
+                {l.original && <span className="quiet"> {money(l.original.amount, l.original.currency, 2)}</span>}
+              </th>
+              <td>{l.amount === null ? "Not converted" : money(l.amount, c.currency, 2)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">{c.missing.length ? "Total so far" : "Total"}</th>
+            <td>{money(c.total, c.currency, 2)}</td>
+          </tr>
+          {c.budget !== null && (
+            <tr className={over ? "over" : ""}>
+              <th scope="row">{over ? "Over your budget by" : `Left from your ${money(c.budget, c.currency)} budget`}</th>
+              <td>{money(Math.abs(c.left ?? 0), c.currency, 2)}</td>
+            </tr>
+          )}
+        </tfoot>
+      </table>
+      {c.missing.length > 0 && <p className="warn">Not in this total: {c.missing.join("; ")}.</p>}
+      <p className="quiet">
+        {c.not_counted}
+        {c.budget !== null && !over && ` You have ${money(c.left_per_person_per_day ?? 0, c.currency)} per person per day for them.`}
+        {c.rates.map((r) => ` 1 ${r.from} = ${Number(r.rate.toPrecision(6))} ${r.to} on ${r.date}.`)}
+      </p>
+    </section>
+  );
+}
+
 export function PlanView({ plan }: { plan: Plan }) {
   return (
     <article>
       {plan.sample && (
-        <p className="banner" role="note">This plan uses sample data. Its flights, prices, places and weather are invented.</p>
+        <p className="banner" role="note">This plan uses sample data. Do not book from it.</p>
       )}
       <p className="lead">{plan.summary}</p>
       {plan.notices.length > 0 && <ul className="notices">{plan.notices.map((n) => <li key={n}>{n}</li>)}</ul>}
+
+      {plan.review && !plan.review.done && <p className="warn">The reviewer agent could not finish, so check this plan with extra care.</p>}
+      {!!plan.review?.problems.length && (
+        <section className="warn">
+          <h2>Worth checking</h2>
+          <ul>{plan.review.problems.map((p) => <li key={p}>{p}</li>)}</ul>
+        </section>
+      )}
 
       {plan.flight && (
         <section>
@@ -64,6 +137,24 @@ export function PlanView({ plan }: { plan: Plan }) {
           )}
         </section>
       )}
+
+      {plan.hotel && (
+        <section>
+          <h2>Hotel</h2>
+          <HotelRow h={plan.hotel} />
+          <p className="quiet">
+            <Out url={plan.hotel.source_url}>{plan.hotel.source}</Out>, checked {time(plan.hotel.checked_at)}. Prices can change.
+          </p>
+          {!!plan.other_hotels?.length && (
+            <details>
+              <summary>{plan.other_hotels.length} other {plan.other_hotels.length === 1 ? "hotel" : "hotels"}</summary>
+              {plan.other_hotels.map((h) => <HotelRow key={h.id} h={h} />)}
+            </details>
+          )}
+        </section>
+      )}
+
+      {plan.costs && plan.costs.lines.length > 0 && <CostTable c={plan.costs} />}
 
       <section>
         <h2>Day by day</h2>

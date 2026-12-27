@@ -19,6 +19,7 @@ class TripRequest(BaseModel):
     origin_city: str = Field("", description="Where the traveller starts. If only a country is given, its main city")
     origin_country: str = ""
     wants_flights: bool = Field(True, description="False only if the traveller says flights are not needed")
+    wants_hotel: bool = Field(True, description="False only if the traveller already has somewhere to stay")
     start_date: str = Field("", description="YYYY-MM-DD, only if the traveller gave a date that fixes it")
     days: int = Field(0, description="Trip length in days, or 0 if not given")
     travellers: int = Field(1, description="Number of people")
@@ -50,6 +51,10 @@ class TripRequest(BaseModel):
     def origin(self) -> str:
         return ", ".join(p for p in (self.origin_city, self.origin_country) if p)
 
+    @property
+    def needs_hotel(self) -> bool:
+        return self.wants_hotel and self.days > 1
+
     def dates(self) -> list[str]:
         first = dt.date.fromisoformat(self.start_date)
         return [(first + dt.timedelta(days=i)).isoformat() for i in range(self.days)]
@@ -75,6 +80,7 @@ class AgentChoice(BaseModel):
     """Which specialists should work on this trip."""
 
     flights: bool
+    stays: bool
     weather: bool
     activities: bool
     reason: str = Field(description="One short sentence")
@@ -105,5 +111,14 @@ class Draft(BaseModel):
 
     summary: str = Field(description="Two sentences on the trip")
     flight_id: str = Field("", description="ID of the best flight option, or empty if there are none")
+    hotel_id: str = Field("", description="ID of the best hotel option, or empty if there are none")
     days: list[Day]
     tips: list[Tip] = Field(default_factory=list)
+
+
+class Review(BaseModel):
+    """A second look at a draft."""
+
+    problems: list[str] = Field(
+        description="Specific problems in plain words, most serious first. Empty if there are none"
+    )

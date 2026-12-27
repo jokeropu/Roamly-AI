@@ -1,6 +1,6 @@
 # Roamly AI
 
-Roamly turns a travel request in plain words into a day-by-day plan with flights, places and weather.
+Roamly turns a travel request in plain words into a day-by-day plan with flights, a hotel, places, weather and costs.
 Go runs the product, and Python with LangGraph runs the agents.
 
 ## Run it
@@ -36,10 +36,12 @@ Edit `.env`, then run `docker compose up --build` again.
 | --- | --- |
 | `MODEL_PROVIDER=google` and `GOOGLE_API_KEY` | Gemini as the agents' model |
 | `MODEL_PROVIDER=groq` and `GROQ_API_KEY` | GPT-OSS on Groq as the agents' model |
-| `TRAVEL_DATA_MODE=live` | Real weather from Open-Meteo |
+| `TRAVEL_DATA_MODE=live` | Real weather from Open-Meteo and exchange rates from Frankfurter |
 | `SERPAPI_API_KEY` | Real flight prices, in live mode |
 | `GEOAPIFY_API_KEY` | Real places, in live mode |
 | `TAVILY_API_KEY` | Web advice, in live mode |
+| `NUITEE_API_KEY` | Hotels, in live mode. Sandbox keys return test hotels, and the plan says so |
+| `FALLBACK_PROVIDER` | A backup model, `google` or `groq`, for when the main one fails. It needs that provider's key too |
 
 Google may use free-tier content to improve its products, so do not enter personal details with a free key.
 
@@ -52,7 +54,7 @@ The sign-in return address to register with Google is `<PUBLIC_URL>/api/auth/goo
 | --- | --- |
 | `backend/cmd/api` | Browser API, sign-in, job queue, live events, and the built web app |
 | `backend/cmd/tools` | Private MCP server that holds the travel keys, cache and quotas |
-| `agents` | LangGraph workflow: intake, supervisor, flights, weather, activities, itinerary |
+| `agents` | LangGraph workflow: intake, supervisor, four specialists, itinerary, cost checks, reviewer |
 | `web` | React app |
 | `db` | First-time database setup |
 
@@ -62,8 +64,9 @@ The sign-in return address to register with Google is `<PUBLIC_URL>/api/auth/goo
 4. If details are missing, the run pauses until the traveller answers.
 5. If a service stops, the job is retried and LangGraph continues from its last saved step.
 
-Models choose searches and write the itinerary. Plain code supplies dates and traveller numbers, checks every
-reference, and copies prices and place names from the search results.
+Models choose searches, write the itinerary and review it. Plain code supplies dates and traveller numbers, checks
+every reference, copies prices and names from the search results, and does all the arithmetic. A plan with problems
+goes back to the writer at most twice. Anything still open is shown to the traveller.
 
 ## Develop
 

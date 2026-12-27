@@ -76,3 +76,31 @@ func sampleWeb(q WebQuery) []WebPage {
 	return []WebPage{{ID: shortID("wb", q.Query), Title: "Sample travel advice", URL: "https://example.com/travel-advice",
 		Excerpt: "This is sample text. Check opening hours before you go, carry some cash and buy a local transport card."}}
 }
+
+func sampleHotels(q HotelQuery, nights int) []Hotel {
+	r := seeded("hotel", strings.ToLower(q.Place), q.CheckIn)
+	city, _, _ := strings.Cut(q.Place, ",")
+	rooms := (q.Travellers + 1) / 2
+	var list []Hotel
+	for i, name := range []string{"Sample Guest House", "Sample Garden Hotel", "Sample Grand Hotel"} {
+		stars := i + 3
+		if stars < q.MinStars {
+			continue
+		}
+		nightly := 35 + i*55 + r.IntN(25)
+		list = append(list, Hotel{ID: shortID("ht", q.Place, name, q.CheckIn), Name: name, Address: fmt.Sprintf("%d Example Road, %s", i+1, strings.TrimSpace(city)),
+			Stars: float64(stars), Rating: 7.5 + float64(i)*0.6, Room: "Double room", Board: "Room only", Refundable: i > 0, CheckIn: q.CheckIn, CheckOut: q.CheckOut,
+			Nights: nights, Rooms: rooms, Total: float64(nightly * nights * rooms), PayAtHotel: float64(2 * nights * rooms), Currency: "USD"})
+	}
+	return list
+}
+
+func sampleRate(q RateQuery, now time.Time) []Rate {
+	usd := map[string]float64{"USD": 1, "EUR": 0.9, "GBP": 0.8, "INR": 85, "BDT": 120, "JPY": 150}
+	from, ok1 := usd[q.From]
+	to, ok2 := usd[q.To]
+	if !ok1 || !ok2 {
+		return []Rate{}
+	}
+	return []Rate{{From: q.From, To: q.To, Rate: to / from, Date: now.UTC().Format(time.DateOnly)}}
+}
