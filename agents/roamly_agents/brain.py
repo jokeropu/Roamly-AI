@@ -25,7 +25,7 @@ T = TypeVar("T", bound=BaseModel)
 Search = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 MAX_TOOL_CALLS = 5
-REST_SECONDS = 60
+REST_SECONDS = 300
 
 
 class AgentError(Exception):
@@ -104,7 +104,7 @@ class ModelBrain:
     async def _invoke(
         self, prepare: Callable[[BaseChatModel], Runnable[Any, Any]], messages: list[BaseMessage], m: Meter
     ) -> Any:
-        """Ask the main model, then the backup. A model that failed is skipped for a minute if another can answer."""
+        """Ask the main model, then the backup. A model that failed rests for five minutes if another can answer."""
         awake = [i for i in range(len(self.models)) if self._rest_until[i] <= self._clock()]
         order = awake or list(range(len(self.models)))
         for n, i in enumerate(order):
@@ -437,20 +437,23 @@ class SampleBrain:
         return []
 
 
-def make_model(provider: str, name: str, s: Settings) -> BaseChatModel:
+def make_model(provider: str, name: str, s: Settings, has_backup: bool = False) -> BaseChatModel:
+    # A busy model is not worth waiting for when another one can answer.
+    tries, seconds = (1, 45) if has_backup else (2, 60)
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=name, google_api_key=s.google_api_key, max_retries=2, timeout=60)
+        return ChatGoogleGenerativeAI(model=name, google_api_key=s.google_api_key, max_retries=tries, timeout=seconds)
     from langchain_groq import ChatGroq
 
-    return ChatGroq(model=name, api_key=s.groq_api_key, max_retries=2, timeout=60)  # type: ignore[arg-type,call-arg]
+    return ChatGroq(model=name, api_key=s.groq_api_key, max_retries=tries, timeout=seconds)  # type: ignore[arg-type,call-arg]
 
 
 def make_brain(s: Settings) -> Brain:
     if s.model_provider == "sample":
         return SampleBrain()
-    models = [make_model(s.model_provider, s.model_name, s)]
-    if s.fallback_provider:
+    backup = s.fallback_provider in ("google", "groq")
+    models = [make_model(s.model_provider, s.model_name, s, backup)]
+    if backup:
         models.append(make_model(s.fallback_provider, s.fallback_model_name, s))
     return ModelBrain(*models)

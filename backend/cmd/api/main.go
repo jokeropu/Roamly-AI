@@ -48,7 +48,7 @@ func run() error {
 	}
 	st := &store.Store{Pool: pool}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: cfg.AgentURL, Token: cfg.AgentToken, HTTP: &http.Client{}}})
+	river.AddWorker(workers, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: cfg.AgentURL, Token: cfg.AgentToken, HTTP: &http.Client{}}, RetryAfter: 10 * time.Second})
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:               slog.Default(),
 		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: cfg.Workers}},

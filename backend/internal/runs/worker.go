@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxAttempts = 3
+	maxAttempts = 4
 	jobTimeout  = 5 * time.Minute
 )
 
@@ -33,12 +33,14 @@ type Worker struct {
 	river.WorkerDefaults[Args]
 	Store  *store.Store
 	Agents *agentclient.Client
+	// RetryAfter is the wait before the second attempt. Later waits are 4 and 9 times as long.
+	RetryAfter time.Duration
 }
 
 func (w *Worker) Timeout(*river.Job[Args]) time.Duration { return jobTimeout }
 
 func (w *Worker) NextRetry(job *river.Job[Args]) time.Time {
-	return time.Now().Add(time.Duration(job.Attempt*job.Attempt) * 3 * time.Second)
+	return time.Now().Add(time.Duration(job.Attempt*job.Attempt) * w.RetryAfter)
 }
 
 // permanent is an agent failure that a retry cannot fix.

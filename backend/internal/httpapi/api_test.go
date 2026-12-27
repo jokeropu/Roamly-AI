@@ -56,7 +56,7 @@ func start(t *testing.T, agent http.HandlerFunc) *app {
 	as := httptest.NewServer(agent)
 	st := &store.Store{Pool: pool}
 	ws := river.NewWorkers()
-	river.AddWorker(ws, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: as.URL, Token: "t", HTTP: as.Client()}})
+	river.AddWorker(ws, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: as.URL, Token: "t", HTTP: as.Client()}, RetryAfter: 20 * time.Millisecond})
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: ws, TestOnly: true, FetchPollInterval: 100 * time.Millisecond,
 		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}}})
 	if err != nil {
