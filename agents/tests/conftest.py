@@ -29,6 +29,13 @@ class FakeTools:
                 {"id": "fl_a", "airline": "A", "price": 700.0, "currency": "USD"},
                 {"id": "fl_b", "airline": "B", "price": 500.0, "currency": "USD"},
             ],
+            "search_hotels": [
+                {"id": "ht_a", "name": "Plain", "nights": 2, "total": 200.0, "pay_at_hotel": 10.0, "currency": "USD"},
+                {"id": "ht_b", "name": "Grand", "nights": 2, "total": 900.0, "pay_at_hotel": 0.0, "currency": "USD"},
+            ],
+            "get_exchange_rate": [
+                {"from": args.get("from"), "to": args.get("to"), "rate": 120.0, "date": "2027-01-08"}
+            ],
             "search_places": [
                 {"id": f"pl_{args.get('category')}{i}", "name": f"P{i}", "category": args.get("category")}
                 for i in range(3)

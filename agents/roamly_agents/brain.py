@@ -2,23 +2,30 @@
 
 import datetime as dt
 import json
+import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import Runnable
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
-from .models import AgentChoice, Category, Day, Draft, Item, Tip, TripRequest
-from .planning import options_by_id
+from .budget import hotel_cost
+from .models import AgentChoice, Category, Day, Draft, Item, Review, Tip, TripRequest
+from .options import brief, options_by_id
 from .settings import Settings
+
+log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 Search = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 MAX_TOOL_CALLS = 5
+REST_SECONDS = 60
 
 
 class AgentError(Exception):
@@ -54,7 +61,11 @@ class Brain(Protocol):
     async def understand(self, text: str, answers: list[dict[str, str]], today: dt.date, m: Meter) -> TripRequest: ...
     async def choose(self, trip: TripRequest, m: Meter) -> AgentChoice: ...
     async def find_flights(self, trip: TripRequest, search: Search, m: Meter) -> None: ...
+    async def find_stays(self, trip: TripRequest, search: Search, m: Meter) -> None: ...
     async def find_activities(self, trip: TripRequest, search: Search, m: Meter) -> None: ...
+    async def review(
+        self, trip: TripRequest, results: list[dict[str, Any]], draft: Draft, costs: dict[str, Any], m: Meter
+    ) -> list[str]: ...
     async def write(
         self,
         trip: TripRequest,
@@ -72,15 +83,34 @@ DATA_RULE = (
 
 
 class ModelBrain:
-    def __init__(self, model: BaseChatModel) -> None:
-        self.model = model
+    def __init__(self, *models: BaseChatModel, clock: Callable[[], float] = time.monotonic) -> None:
+        self.models = models
+        self._clock = clock
+        self._rest_until = [0.0] * len(models)
+
+    async def _invoke(
+        self, prepare: Callable[[BaseChatModel], Runnable[Any, Any]], messages: list[BaseMessage], m: Meter
+    ) -> Any:
+        """Ask the main model, then the backup. A model that failed is skipped for a minute if another can answer."""
+        awake = [i for i in range(len(self.models)) if self._rest_until[i] <= self._clock()]
+        order = awake or list(range(len(self.models)))
+        for n, i in enumerate(order):
+            m.start()
+            try:
+                return await prepare(self.models[i]).ainvoke(messages)
+            except Exception as e:
+                self._rest_until[i] = self._clock() + REST_SECONDS
+                if n == len(order) - 1:
+                    raise
+                log.warning("model %d failed (%s), using the next one", i + 1, type(e).__name__)
+        raise RuntimeError("no model is configured")
 
     async def _ask(self, schema: type[T], system: str, content: str, m: Meter) -> T:
-        model = self.model.with_structured_output(schema, include_raw=True)
         messages: list[BaseMessage] = [SystemMessage(f"{system}\n{DATA_RULE}"), HumanMessage(content)]
         for _ in range(2):
-            m.start()
-            out: Any = await model.ainvoke(messages)
+            out: Any = await self._invoke(
+                lambda model: model.with_structured_output(schema, include_raw=True), messages, m
+            )
             m.add(out["raw"])
             if isinstance(out["parsed"], schema):
                 return out["parsed"]
@@ -100,7 +130,8 @@ class ModelBrain:
     async def choose(self, trip: TripRequest, m: Meter) -> AgentChoice:
         return await self._ask(
             AgentChoice,
-            "You supervise travel specialists. Choose which are needed: flights finds prices, weather checks "
+            "You supervise travel specialists. Choose which are needed: flights finds prices, stays finds "
+            "hotels, weather checks "
             "conditions, activities finds places and advice. Leave one out only if the traveller does not want it.",
             trip.model_dump_json(),
             m,
@@ -108,15 +139,13 @@ class ModelBrain:
 
     async def _use_tools(self, system: str, trip: TripRequest, tools: list[StructuredTool], m: Meter) -> None:
         by_name = {t.name: t for t in tools}
-        model = self.model.bind_tools(tools)
         messages: list[BaseMessage] = [
             SystemMessage(f"{system}\n{DATA_RULE}"),
             HumanMessage(trip.model_dump_json()),
         ]
         calls = 0
         while calls < MAX_TOOL_CALLS:
-            m.start()
-            msg = await model.ainvoke(messages)
+            msg = await self._invoke(lambda model: model.bind_tools(tools), messages, m)
             m.add(msg)
             messages.append(msg)
             wanted = msg.tool_calls if isinstance(msg, AIMessage) else []
@@ -139,7 +168,7 @@ class ModelBrain:
         async def search_flights(origin_airport: str, destination_airport: str) -> str:
             """Search flight prices between two airports, given as three-letter IATA codes."""
             args = {"origin": origin_airport, "destination": destination_airport}
-            return json.dumps(await search("search_flights", args), ensure_ascii=False)
+            return json.dumps(brief(await search("search_flights", args)), ensure_ascii=False)
 
         await self._use_tools(
             "You are the flight specialist. Search from the traveller's nearest main airport to the best airport "
@@ -150,14 +179,29 @@ class ModelBrain:
             m,
         )
 
+    async def find_stays(self, trip: TripRequest, search: Search, m: Meter) -> None:
+        async def search_hotels(min_stars: Literal[0, 3, 4, 5]) -> str:
+            """Search hotels in the destination. min_stars 0 means any hotel."""
+            return json.dumps(brief(await search("search_hotels", {"min_stars": min_stars})), ensure_ascii=False)
+
+        await self._use_tools(
+            "You are the stays specialist. Search hotels that suit the traveller's budget and needs. Dates, place and "
+            "traveller numbers are filled in for you. Use 0 stars unless the request asks for comfort or luxury. "
+            "Search "
+            "again with fewer stars only if nothing is found. Stop when you have options.",
+            trip,
+            [StructuredTool.from_function(coroutine=search_hotels)],
+            m,
+        )
+
     async def find_activities(self, trip: TripRequest, search: Search, m: Meter) -> None:
         async def search_places(category: Category) -> str:
             """Find places in the destination by category."""
-            return json.dumps(await search("search_places", {"category": category}), ensure_ascii=False)
+            return json.dumps(brief(await search("search_places", {"category": category})), ensure_ascii=False)
 
         async def search_web(query: str) -> str:
             """Search the web for advice, events or opening times. Include the destination in the query."""
-            return json.dumps(await search("search_web", {"query": query}), ensure_ascii=False)
+            return json.dumps(brief(await search("search_web", {"query": query})), ensure_ascii=False)
 
         await self._use_tools(
             "You are the activities specialist. Find enough places for every day of the trip, including food, to "
@@ -179,13 +223,18 @@ class ModelBrain:
         faults: list[str],
         m: Meter,
     ) -> Draft:
-        content: dict[str, Any] = {"trip": trip.model_dump(), "dates": trip.dates(), "results": results}
+        content: dict[str, Any] = {
+            "trip": trip.model_dump(),
+            "dates": trip.dates(),
+            "results": [brief(r) for r in results],
+        }
         if previous:
             content |= {"previous_draft": previous.model_dump(), "problems_to_fix": faults}
         return await self._ask(
             Draft,
-            "You write day-by-day itineraries. Cover exactly the given dates. Use only the flights and places in the "
-            "results and refer to them by ID. Do not name any other business, price or flight. For a gap, use a "
+            "You write day-by-day itineraries. Cover exactly the given dates. Use only the flights, hotels "
+            "and places in the results and refer to them by ID. Do not name any other business, price or flight. "
+            "For a gap, use a "
             "general item such as 'Dinner near the hotel' with an empty option_id. Leave time to travel between "
             "places, suit the weather, and respect the traveller's needs. Fit the first day around the outbound "
             "flight. The return flight time is not known, so keep the last day light. If a result is unavailable, do "
@@ -193,6 +242,37 @@ class ModelBrain:
             json.dumps(content, ensure_ascii=False),
             m,
         )
+
+    async def review(
+        self, trip: TripRequest, results: list[dict[str, Any]], draft: Draft, costs: dict[str, Any], m: Meter
+    ) -> list[str]:
+        names = {
+            i["id"]: brief(r | {"items": [i]})["items"][0]
+            for r in results
+            if r["tool"] in ("search_flights", "search_hotels", "search_places")
+            for i in r["items"]
+        }
+        used = {draft.flight_id, draft.hotel_id, *(it.option_id for d in draft.days for it in d.items)}
+        content = {
+            "trip": trip.model_dump(),
+            "plan": draft.model_dump(),
+            "options_used": [names[k] for k in sorted(used) if k in names],
+            "costs": costs,
+            "weather": [brief(r) for r in results if r["tool"] == "get_weather"],
+        }
+        found = await self._ask(
+            Review,
+            "You check a travel plan before the traveller sees it. Report only problems that matter and that the "
+            "writer "
+            "can fix: something the traveller asked for is missing or ignored, a need such as diet or access is not "
+            "respected, a day is unrealistic, plans clash with the flight times, the same place is repeated, or the "
+            "summary says something the options do not support. Dates, sums and IDs are already checked by code. "
+            "Do not "
+            "report matters of taste, missing data or the lack of a booking. Report nothing if the plan is good.",
+            json.dumps(content, ensure_ascii=False),
+            m,
+        )
+        return [p.strip()[:300] for p in found.problems if p.strip()][:5]
 
 
 class SampleBrain:
@@ -216,6 +296,7 @@ class SampleBrain:
             on_topic=bool(re.search(r"\b(trip|travel|visit|days?|holiday|vacation|flights?|tour)\b", text, re.I)),
             destination_city=find(rf"\bdays?\s+{name}\s+trip", rf"\b(?:to|in|visit)\s+(?!leave\b|start\b){name}"),
             origin_city=origin,
+            wants_hotel=not re.search(r"\b(no|without|not need|don'?t need)\s+(a\s+|any\s+)?hotels?\b", said, re.I),
             wants_flights=not re.search(r"\b(no|without|not need|don'?t need)\s+(any\s+)?flights?\b", said, re.I),
             start_date=dates[-1] if dates else "",
             days=int(days[-1]) if days else 0,
@@ -224,7 +305,11 @@ class SampleBrain:
 
     async def choose(self, trip: TripRequest, m: Meter) -> AgentChoice:
         return AgentChoice(
-            flights=trip.wants_flights, weather=True, activities=True, reason="Sample rules use every agent"
+            flights=trip.wants_flights,
+            stays=trip.wants_hotel,
+            weather=True,
+            activities=True,
+            reason="Sample rules use every agent",
         )
 
     async def find_flights(self, trip: TripRequest, search: Search, m: Meter) -> None:
@@ -232,6 +317,9 @@ class SampleBrain:
             return (re.sub(r"[^A-Z]", "", city.upper()) + "XXX")[:3]
 
         await search("search_flights", {"origin": code(trip.origin_city), "destination": code(trip.destination_city)})
+
+    async def find_stays(self, trip: TripRequest, search: Search, m: Meter) -> None:
+        await search("search_hotels", {"min_stars": 0})
 
     async def find_activities(self, trip: TripRequest, search: Search, m: Meter) -> None:
         for category in ("sights", "museums", "food"):
@@ -246,7 +334,7 @@ class SampleBrain:
         faults: list[str],
         m: Meter,
     ) -> Draft:
-        flights = options_by_id(results, "search_flights")
+        flights, hotels = options_by_id(results, "search_flights"), options_by_id(results, "search_hotels")
         places = list(options_by_id(results, "search_places").values())
         see, eat = (
             [p for p in places if p["category"] != "food"],
@@ -275,20 +363,31 @@ class SampleBrain:
         return Draft(
             summary=f"A sample {trip.days}-day plan for {trip.destination_city}. For trying Roamly only.",
             flight_id=min(flights, key=lambda k: flights[k]["price"]) if flights else "",
+            hotel_id=min(hotels, key=lambda k: hotel_cost(hotels[k])) if hotels else "",
             days=days,
             tips=[Tip(text="Check opening hours before you go.", source_id=k) for k in list(pages)[:1]],
         )
 
+    async def review(
+        self, trip: TripRequest, results: list[dict[str, Any]], draft: Draft, costs: dict[str, Any], m: Meter
+    ) -> list[str]:
+        return []
 
-def make_brain(s: Settings) -> Brain:
-    if s.model_provider == "google":
+
+def make_model(provider: str, name: str, s: Settings) -> BaseChatModel:
+    if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ModelBrain(
-            ChatGoogleGenerativeAI(model=s.model_name, google_api_key=s.google_api_key, max_retries=2, timeout=60)
-        )
-    if s.model_provider == "groq":
-        from langchain_groq import ChatGroq
+        return ChatGoogleGenerativeAI(model=name, google_api_key=s.google_api_key, max_retries=2, timeout=60)
+    from langchain_groq import ChatGroq
 
-        return ModelBrain(ChatGroq(model=s.model_name, api_key=s.groq_api_key, max_retries=2, timeout=60))  # type: ignore[arg-type,call-arg]
-    return SampleBrain()
+    return ChatGroq(model=name, api_key=s.groq_api_key, max_retries=2, timeout=60)  # type: ignore[arg-type,call-arg]
+
+
+def make_brain(s: Settings) -> Brain:
+    if s.model_provider == "sample":
+        return SampleBrain()
+    models = [make_model(s.model_provider, s.model_name, s)]
+    if s.fallback_provider:
+        models.append(make_model(s.fallback_provider, s.fallback_model_name, s))
+    return ModelBrain(*models)

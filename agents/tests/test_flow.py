@@ -17,7 +17,9 @@ async def test_complete_request_makes_a_plan(harness):
     assert plan["flight"]["id"] == "fl_b" and plan["sample"] is True
     assert plan["days"][0]["weather"]["max_c"] == 12
     started = {e["data"]["agent"] for e in events if e["type"] == "agent.started"}
-    assert started == {"intake", "supervisor", "flights", "weather", "activities", "itinerary"}
+    assert started == {
+        "intake", "supervisor", "flights", "stays", "weather", "activities", "itinerary", "costs", "reviewer",
+    }  # fmt: skip
 
 
 async def test_dates_and_travellers_come_from_the_request_not_the_agent(harness):
@@ -129,7 +131,7 @@ async def test_model_brain_runs_tools_and_stops():
 
     async def search(tool, args):
         seen.append((tool, args))
-        return {"items": []}
+        return {"tool": tool, "status": "ok", "items": []}
 
     m = Meter(0, 5)
     trip = TripRequest(on_topic=True, destination_city="Tokyo", origin_city="Dhaka", start_date="2027-03-05", days=3)
@@ -159,3 +161,97 @@ async def test_model_call_limit(harness):
 async def test_sample_rules_read_the_examples(text, destination, origin, days):
     t = await SampleBrain().understand(text, [], TODAY, Meter(0, 5))
     assert (t.destination_city, t.origin_city, t.days) == (destination, origin, days)
+
+
+def agents(events, kind="agent.started"):
+    return [e["data"]["agent"] for e in events if e["type"] == kind]
+
+
+async def test_costs_and_hotel_dates(harness):
+    h = harness()
+    plan = (await h.run())[-1]["data"]["plan"]
+    assert plan["hotel"]["id"] == "ht_a" and plan["costs"]["total"] == 710.0 and plan["costs"]["left"] == 490.0
+    args = dict(h.tools.calls)["search_hotels"]
+    assert (args["check_in"], args["check_out"], args["travellers"]) == ("2027-03-05", "2027-03-07", 1)
+    assert plan["review"] == {"done": True, "problems": []}
+
+
+async def test_one_day_trip_needs_no_hotel(harness):
+    h = harness()
+    plan = (await h.run("1 day in Tokyo from Dhaka starting 2027-03-05"))[-1]["data"]["plan"]
+    assert "search_hotels" not in dict(h.tools.calls) and plan["hotel"] is None and plan["costs"]["missing"] == []
+
+
+async def test_expensive_choice_is_sent_back_when_over_budget(harness):
+    class Lavish(SampleBrain):
+        async def write(self, trip, results, previous, faults, m):
+            d = await super().write(trip, results, previous, faults, m)
+            if not faults:
+                d.hotel_id = "ht_b"
+            else:
+                assert "ht_a" in faults[0]
+            return d
+
+    events = await harness(brain=Lavish()).run()
+    assert agents(events).count("itinerary") == 2 and events[-1]["data"]["plan"]["hotel"]["id"] == "ht_a"
+
+
+class Picky(SampleBrain):
+    def __init__(self, times):
+        self.times = times
+
+    async def review(self, *a):
+        self.times -= 1
+        return ["Too much walking on day 1"] if self.times >= 0 else []
+
+
+async def test_reviewer_sends_the_plan_back_and_then_accepts(harness):
+    events = await harness(brain=Picky(1)).run()
+    assert agents(events).count("reviewer") == 2
+    assert events[-1]["data"]["plan"]["review"] == {"done": True, "problems": []}
+
+
+async def test_reviewer_stops_after_two_rewrites_and_shows_what_is_left(harness):
+    events = await harness(brain=Picky(99)).run()
+    assert agents(events).count("itinerary") == 3
+    assert events[-1]["data"]["plan"]["review"]["problems"] == ["Too much walking on day 1"]
+
+
+async def test_failed_reviewer_does_not_lose_the_plan(harness):
+    class NoReview(SampleBrain):
+        async def review(self, *a):
+            raise ConnectionError
+
+    events = await harness(brain=NoReview()).run()
+    assert events[-1]["data"]["plan"]["review"] == {"done": False, "problems": []}
+
+
+async def test_backup_model_answers_and_the_failed_one_rests():
+    asked = []
+    now = [100.0]
+
+    class Broken(GenericFakeChatModel):
+        def bind_tools(self, tools, **k):
+            asked.append("main")
+            raise ConnectionError
+
+    class Backup(GenericFakeChatModel):
+        def bind_tools(self, tools, **k):
+            asked.append("backup")
+            return self
+
+    brain = ModelBrain(
+        Broken(messages=iter([])), Backup(messages=iter([AIMessage("done")] * 3)), clock=lambda: now[0]
+    )  # fmt: skip
+    trip = TripRequest(on_topic=True, destination_city="Tokyo", origin_city="Dhaka", start_date="2027-03-05", days=3)
+
+    async def search(tool, args):
+        return {}
+
+    m = Meter(0, 20)
+    await brain.find_flights(trip, search, m)
+    await brain.find_flights(trip, search, m)
+    assert asked == ["main", "backup", "backup"] and m.calls == 3
+    now[0] += 61
+    await brain.find_flights(trip, search, m)
+    assert asked[3:] == ["main", "backup"]

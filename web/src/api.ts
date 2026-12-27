@@ -26,6 +26,35 @@ export type Flight = {
   source_url: string;
   checked_at: string;
 };
+export type Hotel = {
+  id: string;
+  name: string;
+  address: string;
+  stars?: number;
+  rating?: number;
+  room: string;
+  board: string;
+  refundable: boolean;
+  nights: number;
+  rooms: number;
+  total: number;
+  pay_at_hotel: number;
+  currency: string;
+  source: string;
+  source_url: string;
+  checked_at: string;
+};
+export type Costs = {
+  currency: string;
+  lines: { kind: string; label: string; amount: number | null; original: { amount: number; currency: string } | null }[];
+  total: number;
+  missing: string[];
+  not_counted: string;
+  rates: { from: string; to: string; rate: number; date: string }[];
+  budget: number | null;
+  left?: number;
+  left_per_person_per_day?: number;
+};
 export type Weather = {
   kind: "forecast" | "last_year";
   min_c: number;
@@ -47,6 +76,11 @@ export type Plan = {
   summary: string;
   flight: Flight | null;
   other_flights: Flight[];
+  // Plans saved by the first version do not have the next four.
+  hotel?: Hotel | null;
+  other_hotels?: Hotel[];
+  costs?: Costs;
+  review?: { done: boolean; problems: string[] };
   days: { date: string; title: string; items: PlanItem[]; weather: Weather | null }[];
   tips: { text: string; page: { title: string; url: string } | null }[];
   sources: { name: string; url: string; checked_at: string }[];

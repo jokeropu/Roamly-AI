@@ -14,12 +14,17 @@ test("a request becomes a saved plan that survives a reload", async ({ page }) =
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && !m.text().includes("401") && errors.push(m.text()));
   await signIn(page);
-  await page.getByLabel("Where to next?").fill(`3 days in Tokyo from Dhaka starting ${date(30)}`);
+  await page.getByLabel("Where to next?").fill(`3 days in Tokyo from Dhaka starting ${date(30)} with a budget of $5000`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
 
   await expect(page.getByRole("heading", { name: "3 days in Tokyo" })).toBeVisible();
   await expect(page.getByRole("note")).toContainText("sample data");
   await expect(page.locator(".day")).toHaveCount(3);
+  await expect(page.getByRole("heading", { name: "Hotel", exact: true })).toBeVisible();
+  const amounts = (await page.locator(".costs td").allTextContents()).map((t) => Math.round(Number(t.replace(/[^\d.]/g, "")) * 100));
+  expect(amounts).toHaveLength(4);
+  expect(amounts[0]! + amounts[1]!).toBe(amounts[2]);
+  expect(amounts[2]! + amounts[3]!).toBe(500_000);
   await page.reload();
   await expect(page.locator(".day")).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
