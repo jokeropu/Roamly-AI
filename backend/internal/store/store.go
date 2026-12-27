@@ -16,6 +16,7 @@ var (
 	ErrConflict = errors.New("state has changed")
 	ErrBusy     = errors.New("too many trips are being planned")
 	ErrLimit    = errors.New("daily planning limit reached")
+	ErrAppLimit = errors.New("daily limit for all users reached")
 )
 
 // EventChannel is the PostgreSQL notification channel for new run events.
@@ -36,6 +37,8 @@ type Trip struct {
 	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// ApprovedVersion is the plan the traveller last approved. A newer version may still be waiting for a decision.
+	ApprovedVersion *int `json:"approved_version"`
 }
 
 type Run struct {
@@ -44,6 +47,7 @@ type Run struct {
 	Status   string          `json:"status"`
 	Question json.RawMessage `json:"question"`
 	Error    *string         `json:"error"`
+	Change   *string         `json:"change"`
 	JobID    *int64          `json:"-"`
 }
 
@@ -54,10 +58,26 @@ type PlanVersion struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
+// VersionInfo describes a plan without its contents.
+type VersionInfo struct {
+	ID        string    `json:"id"`
+	Version   int       `json:"version"`
+	Change    *string   `json:"change"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type TripDetail struct {
-	Trip Trip         `json:"trip"`
-	Run  *Run         `json:"run"`
-	Plan *PlanVersion `json:"plan"`
+	Trip     Trip          `json:"trip"`
+	Run      *Run          `json:"run"`
+	Plan     *PlanVersion  `json:"plan"`
+	Versions []VersionInfo `json:"versions"`
+}
+
+// Limits apply to the last 24 hours.
+type Limits struct {
+	Runs          int // plans and changes for one user
+	ModelCalls    int // for one user
+	AllModelCalls int // for all users together, which protects the owner's model keys
 }
 
 type Event struct {
@@ -110,24 +130,10 @@ func (s *Store) DeleteSession(ctx context.Context, hash []byte) error {
 	return err
 }
 
-func (s *Store) CreateTrip(ctx context.Context, userID, title, text string, perDay int, enqueue Enqueue) (tripID, runID string, err error) {
+func (s *Store) CreateTrip(ctx context.Context, userID, title, text string, limits Limits, enqueue Enqueue) (tripID, runID string, err error) {
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		// Locking the user makes the two limits exact when requests arrive together.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		if err := checkLimits(ctx, tx, userID, limits); err != nil {
 			return err
-		}
-		var active, today int
-		if err := tx.QueryRow(ctx, `
-			SELECT count(*) FILTER (WHERE r.status IN ('queued','running')),
-			       count(*) FILTER (WHERE r.created_at > now() - interval '1 day')
-			FROM runs r JOIN trips t ON t.id = r.trip_id WHERE t.user_id = $1`, userID).Scan(&active, &today); err != nil {
-			return err
-		}
-		if active >= maxActiveRuns {
-			return ErrBusy
-		}
-		if today >= perDay {
-			return ErrLimit
 		}
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO trips (user_id, title, request_text, status) VALUES ($1, $2, $3, 'planning') RETURNING id`,
@@ -142,6 +148,40 @@ func (s *Store) CreateTrip(ctx context.Context, userID, title, text string, perD
 	return
 }
 
+// checkLimits stops a user from starting more work than is allowed. Locking the user keeps the counts right when
+// requests arrive together. The limit for all users is checked without a lock, so it can be passed by a few calls.
+func checkLimits(ctx context.Context, tx pgx.Tx, userID string, l Limits) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return err
+	}
+	var active, runs, calls, all int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE r.status IN ('queued','running')),
+		       count(*) FILTER (WHERE r.created_at > now() - interval '1 day'),
+		       coalesce(sum((r.usage->>'model_calls')::int) FILTER (WHERE r.created_at > now() - interval '1 day'), 0),
+		       (SELECT coalesce(sum((usage->>'model_calls')::int), 0) FROM runs WHERE created_at > now() - interval '1 day')
+		FROM runs r JOIN trips t ON t.id = r.trip_id WHERE t.user_id = $1`, userID).Scan(&active, &runs, &calls, &all); err != nil {
+		return err
+	}
+	switch {
+	case active >= maxActiveRuns:
+		return ErrBusy
+	case runs >= l.Runs || calls >= l.ModelCalls:
+		return ErrLimit
+	case all >= l.AllModelCalls:
+		return ErrAppLimit
+	}
+	return nil
+}
+
+// Usage is how much of the daily allowance a user has spent.
+func (s *Store) Usage(ctx context.Context, userID string) (runs, modelCalls int, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(sum((r.usage->>'model_calls')::int), 0) FROM runs r JOIN trips t ON t.id = r.trip_id
+		WHERE t.user_id = $1 AND r.created_at > now() - interval '1 day'`, userID).Scan(&runs, &modelCalls)
+	return
+}
+
 func queue(ctx context.Context, tx pgx.Tx, runID string, enqueue Enqueue) error {
 	job, err := enqueue(ctx, tx, runID)
 	if err != nil {
@@ -151,7 +191,7 @@ func queue(ctx context.Context, tx pgx.Tx, runID string, enqueue Enqueue) error 
 	return err
 }
 
-const tripCols = `t.id, t.title, t.request_text, t.status, t.created_at, t.updated_at`
+const tripCols = `t.id, t.title, t.request_text, t.status, t.approved_version, t.created_at, t.updated_at`
 
 func (s *Store) ListTrips(ctx context.Context, userID string) ([]Trip, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+tripCols+` FROM trips t WHERE t.user_id = $1 ORDER BY t.created_at DESC LIMIT 100`, userID)
@@ -160,7 +200,7 @@ func (s *Store) ListTrips(ctx context.Context, userID string) ([]Trip, error) {
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Trip, error) {
 		var t Trip
-		err := r.Scan(&t.ID, &t.Title, &t.RequestText, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+		err := r.Scan(&t.ID, &t.Title, &t.RequestText, &t.Status, &t.ApprovedVersion, &t.CreatedAt, &t.UpdatedAt)
 		return t, err
 	})
 	if out == nil {
@@ -173,13 +213,13 @@ func (s *Store) TripDetail(ctx context.Context, userID, tripID string) (TripDeta
 	var d TripDetail
 	t := &d.Trip
 	err := s.Pool.QueryRow(ctx, `SELECT `+tripCols+` FROM trips t WHERE t.id = $1 AND t.user_id = $2`, tripID, userID).
-		Scan(&t.ID, &t.Title, &t.RequestText, &t.Status, &t.CreatedAt, &t.UpdatedAt)
+		Scan(&t.ID, &t.Title, &t.RequestText, &t.Status, &t.ApprovedVersion, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return d, missing(err)
 	}
 	var r Run
-	err = s.Pool.QueryRow(ctx, `SELECT id, trip_id, status, question, error FROM runs WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`, tripID).
-		Scan(&r.ID, &r.TripID, &r.Status, &r.Question, &r.Error)
+	err = s.Pool.QueryRow(ctx, `SELECT id, trip_id, status, question, error, change FROM runs WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 1`, tripID).
+		Scan(&r.ID, &r.TripID, &r.Status, &r.Question, &r.Error, &r.Change)
 	if err == nil {
 		d.Run = &r
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -193,7 +233,99 @@ func (s *Store) TripDetail(ctx context.Context, userID, tripID string) (TripDeta
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}
-	return d, nil
+	rows, err := s.Pool.Query(ctx, `
+		SELECT p.id, p.version, r.change, p.created_at FROM plan_versions p JOIN runs r ON r.id = p.run_id
+		WHERE p.trip_id = $1 ORDER BY p.version DESC`, tripID)
+	if err != nil {
+		return d, err
+	}
+	d.Versions, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (VersionInfo, error) {
+		var v VersionInfo
+		err := r.Scan(&v.ID, &v.Version, &v.Change, &v.CreatedAt)
+		return v, err
+	})
+	return d, err
+}
+
+func (s *Store) Plan(ctx context.Context, userID, planID string) (PlanVersion, error) {
+	var p PlanVersion
+	err := s.Pool.QueryRow(ctx, `
+		SELECT p.id, p.version, p.plan, p.created_at FROM plan_versions p JOIN trips t ON t.id = p.trip_id
+		WHERE p.id = $1 AND t.user_id = $2`, planID, userID).Scan(&p.ID, &p.Version, &p.Plan, &p.CreatedAt)
+	return p, missing(err)
+}
+
+type decidable struct {
+	tripID, status string
+	version        int
+	approved       *int
+}
+
+// lockPlan finds a plan the user owns and locks its trip. It refuses while a run is still working on the trip.
+func lockPlan(ctx context.Context, tx pgx.Tx, userID, planID string) (d decidable, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT t.id, t.status, p.version, t.approved_version FROM plan_versions p JOIN trips t ON t.id = p.trip_id
+		WHERE p.id = $1 AND t.user_id = $2 FOR UPDATE OF t`, planID, userID).Scan(&d.tripID, &d.status, &d.version, &d.approved)
+	if err != nil {
+		return d, missing(err)
+	}
+	// A separate query sees runs that were saved while this one waited for the lock.
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE trip_id = $1 AND status IN ('queued','running','waiting'))`, d.tripID).Scan(&active)
+	if err == nil && active {
+		err = ErrConflict
+	}
+	return d, err
+}
+
+func decide(ctx context.Context, tx pgx.Tx, planID, userID, action string, change *string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO decisions (plan_id, user_id, action, change) VALUES ($1, $2, $3, $4)`, planID, userID, action, change)
+	return err
+}
+
+// Approve records that the traveller accepts this exact version. Approving it again changes nothing.
+func (s *Store) Approve(ctx context.Context, userID, planID string) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		d, err := lockPlan(ctx, tx, userID, planID)
+		if err != nil {
+			return err
+		}
+		if d.status == "approved" && d.approved != nil && *d.approved == d.version {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE trips SET status = 'approved', approved_version = $2, updated_at = now() WHERE id = $1`, d.tripID, d.version); err != nil {
+			return err
+		}
+		return decide(ctx, tx, planID, userID, "approve", nil)
+	})
+}
+
+// Revise starts a run that makes a new version from this one. The version itself never changes.
+func (s *Store) Revise(ctx context.Context, userID, planID, change string, limits Limits, enqueue Enqueue) (runID string, err error) {
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// The user is locked before the trip here and in CreateTrip, so two requests cannot block each other.
+		limitErr := checkLimits(ctx, tx, userID, limits)
+		d, err := lockPlan(ctx, tx, userID, planID)
+		if err != nil {
+			return err
+		}
+		if limitErr != nil {
+			return limitErr
+		}
+		if err := decide(ctx, tx, planID, userID, "revise", &change); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO runs (trip_id, status, base_plan_id, change, previous_status) VALUES ($1, 'queued', $2, $3, $4) RETURNING id`,
+			d.tripID, planID, change, d.status).Scan(&runID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE trips SET status = 'planning', updated_at = now() WHERE id = $1`, d.tripID); err != nil {
+			return err
+		}
+		return queue(ctx, tx, runID, enqueue)
+	})
+	return
 }
 
 func (s *Store) DeleteTrip(ctx context.Context, userID, tripID string) error {
@@ -282,14 +414,17 @@ type RunInput struct {
 	TripID      string
 	RequestText string
 	Status      string
+	BaseRunID   *string // the run that made the plan being changed
+	Change      *string
 }
 
 func (s *Store) StartRun(ctx context.Context, runID string) (RunInput, error) {
 	var in RunInput
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			SELECT t.id, t.request_text, r.status FROM runs r JOIN trips t ON t.id = r.trip_id WHERE r.id = $1 FOR UPDATE OF r`, runID).
-			Scan(&in.TripID, &in.RequestText, &in.Status); err != nil {
+			SELECT t.id, t.request_text, r.status, p.run_id, r.change FROM runs r JOIN trips t ON t.id = r.trip_id
+			LEFT JOIN plan_versions p ON p.id = r.base_plan_id WHERE r.id = $1 FOR UPDATE OF r`, runID).
+			Scan(&in.TripID, &in.RequestText, &in.Status, &in.BaseRunID, &in.Change); err != nil {
 			return missing(err)
 		}
 		if in.Status == "queued" {
@@ -306,6 +441,14 @@ func (s *Store) StartRun(ctx context.Context, runID string) (RunInput, error) {
 func (s *Store) Progress(ctx context.Context, runID, typ string, data json.RawMessage) error {
 	return s.whileRunning(ctx, runID, func(tx pgx.Tx, _ string) error {
 		return appendEvent(ctx, tx, runID, typ, data)
+	})
+}
+
+// SaveUsage keeps the model use of a run that has not finished, so a failed run still counts towards the limits.
+func (s *Store) SaveUsage(ctx context.Context, runID string, usage json.RawMessage) error {
+	return s.whileRunning(ctx, runID, func(tx pgx.Tx, _ string) error {
+		_, err := tx.Exec(ctx, `UPDATE runs SET usage = $2 WHERE id = $1`, runID, usage)
+		return err
 	})
 }
 
@@ -358,13 +501,24 @@ func (s *Store) Finish(ctx context.Context, runID string, r Result) error {
 			runID, r.RunStatus, nullJSON(r.Question), r.Error, nullJSON(r.Usage)); err != nil {
 			return err
 		}
+		status := r.TripStatus
+		if status == "failed" || status == "refused" {
+			if err := statusBefore(ctx, tx, runID, &status); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE trips SET status = $2, title = coalesce(nullif($3, ''), title), updated_at = now() WHERE id = $1`,
-			tripID, r.TripStatus, r.Title); err != nil {
+			tripID, status, r.Title); err != nil {
 			return err
 		}
 		return appendEvent(ctx, tx, runID, r.Event, r.Data)
 	})
+}
+
+// statusBefore replaces status with the one the trip had before a change, because its earlier plan still stands.
+func statusBefore(ctx context.Context, tx pgx.Tx, runID string, status *string) error {
+	return tx.QueryRow(ctx, `SELECT coalesce(previous_status, $2) FROM runs WHERE id = $1`, runID, *status).Scan(status)
 }
 
 // CancelRun stops a queued, running or waiting run.
@@ -386,7 +540,11 @@ func (s *Store) CancelRun(ctx context.Context, userID, runID string, cancelJob f
 		if _, err := tx.Exec(ctx, `UPDATE runs SET status = 'cancelled', question = NULL, updated_at = now() WHERE id = $1`, runID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE trips SET status = 'cancelled', updated_at = now() WHERE id = $1`, tripID); err != nil {
+		tripStatus := "cancelled"
+		if err := statusBefore(ctx, tx, runID, &tripStatus); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE trips SET status = $2, updated_at = now() WHERE id = $1`, tripID, tripStatus); err != nil {
 			return err
 		}
 		if err := appendEvent(ctx, tx, runID, "run.cancelled", []byte(`{}`)); err != nil {

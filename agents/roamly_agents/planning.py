@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from .budget import Rates, cheaper_choices, hotel_cost, work_out
+from .guard import remove_unsafe, unsafe_parts
 from .models import Day, Draft, TripRequest
 from .options import options_by_id
 
@@ -57,6 +58,7 @@ def problems(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> 
             previous_end = it.end if it.end > it.start else "23:59"
             if it.option_id and it.option_id not in places | flights | hotels:
                 out.append(f"{day.date}: option_id {it.option_id} does not exist")
+    out += unsafe_parts(draft, trip)
     out += [f"source_id {t.source_id} does not exist" for t in draft.tips if t.source_id and t.source_id not in pages]
     return out
 
@@ -86,6 +88,7 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
     for tip in d.tips:
         if tip.source_id not in pages:
             tip.source_id = ""
+    remove_unsafe(d, trip)
     return d
 
 
@@ -93,6 +96,44 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
     """Mistakes that must be fixed, then budget advice that may be impossible to follow."""
     wrong = problems(draft, trip, results)
     return wrong, [] if wrong else cheaper_choices(draft, trip, results, rates)
+
+
+def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """What changed between two finished plans, worked out by comparing them rather than by asking a model."""
+    out = []
+    before, after = old["request"], new["request"]
+    for field, label in (
+        ("destination_city", "Destination"),
+        ("origin_city", "Leaving from"),
+        ("start_date", "First day"),
+        ("days", "Days"),
+        ("travellers", "Travellers"),
+    ):
+        if before[field] != after[field]:
+            out.append(f"{label}: {before[field] or 'none'} to {after[field] or 'none'}")
+    for key, label, name in (("flight", "Flight", "airline"), ("hotel", "Hotel", "name")):
+        a, b = old.get(key), new.get(key)
+        if (a or {}).get("id") != (b or {}).get("id"):
+            was, now = (a[name] if a else "none"), (b[name] if b else "none")
+            out.append(f"{label}: {was} to {now}" if was != now else f"{label}: another option from {now}")
+    a, b = old.get("costs"), new["costs"]
+    if a and a["currency"] == b["currency"] and a["total"] != b["total"]:
+        out.append(f"Total: {a['total']:,.2f} to {b['total']:,.2f} {b['currency']}")
+
+    def activities(plan: dict[str, Any]) -> set[str]:
+        return {i["title"] for d in plan["days"] for i in d["items"] if i["kind"] != "flight"}
+
+    added, removed = activities(new) - activities(old), activities(old) - activities(new)
+    if added:
+        out.append("Added: " + ", ".join(sorted(added)))
+    if removed:
+        out.append("Removed: " + ", ".join(sorted(removed)))
+    before_count, after_count = (sum(len(d["items"]) for d in p["days"]) for p in (old, new))
+    if not (added or removed) and before["days"] == after["days"] and before_count != after_count:
+        out.append(f"Daily plan: {before_count} to {after_count} items")
+    if not out and [d["items"] for d in old["days"]] != [d["items"] for d in new["days"]]:
+        out.append("Times or notes in the daily plan")
+    return out
 
 
 def build_plan(

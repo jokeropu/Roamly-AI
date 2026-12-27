@@ -47,7 +47,7 @@ textarea { resize: vertical; }
 .trips a:hover strong { text-decoration: underline; }
 .trips strong { overflow-wrap: anywhere; }
 .status { font-size: 0.85rem; color: var(--quiet); }
-.status.draft { color: var(--main); font-weight: 600; }
+.status.approved, .status.draft { color: var(--main); font-weight: 600; }
 .status.needs_input { color: var(--warn); font-weight: 600; }
 .status.failed { color: var(--bad); }
 
@@ -83,6 +83,13 @@ details summary { cursor: pointer; color: var(--main); margin-bottom: 0.6rem; }
 .day li { display: grid; grid-template-columns: 3.2rem 1fr; gap: 0.5rem; }
 .day li div { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .day time { color: var(--main); font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.versions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-bottom: 1.25rem; }
+.versions select { font: inherit; max-width: 100%; padding: 0.4rem 0.6rem; border: 1px solid var(--quiet); border-radius: 8px; background: var(--card); color: var(--ink); }
+.decide { max-width: 42rem; margin-top: 2.5rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+.decide form { display: grid; gap: 0.75rem; justify-items: start; margin-top: 1.5rem; }
+.ideas { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+button.idea { background: none; color: var(--main); border: 1px solid var(--line); font-weight: 400; padding: 0.35rem 0.8rem; }
 
 @media (max-width: 34rem) {
   .row, .flight { flex-direction: column; align-items: stretch; }

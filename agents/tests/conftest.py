@@ -6,10 +6,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import build_graph
-from roamly_agents.runner import Execute, Resume, execute
+from roamly_agents.runner import Execute, Resume, Revise, execute
 
 TODAY = dt.date(2027, 1, 10)
 FULL = "3 days in Tokyo from Dhaka starting 2027-03-05 with a budget of $1200"
+
+
+FIRST, SECOND, THIRD = (f"00000000-0000-0000-0000-00000000000{n}" for n in (1, 2, 3))
 
 
 class FakeTools:
@@ -52,10 +55,16 @@ class Harness:
         self.graph = build_graph(brain or SampleBrain(), self.tools, max_calls, InMemorySaver(), today=lambda: TODAY)
 
     async def run(
-        self, text: str = FULL, answer: tuple[str, str] | None = None, run_id: str = "r"
+        self,
+        text: str = FULL,
+        answer: tuple[str, str] | None = None,
+        run_id: str = FIRST,
+        change: tuple[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         resume = Resume(question_id=answer[0], answer=answer[1]) if answer else None
-        return [e async for e in execute(self.graph, run_id, Execute(request_text=text, resume=resume), 30)]
+        revise = Revise(base_run_id=change[0], change=change[1]) if change else None
+        request = Execute(request_text=text, resume=resume, revise=revise)
+        return [e async for e in execute(self.graph, run_id, request, 30)]
 
 
 @pytest.fixture

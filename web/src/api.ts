@@ -1,12 +1,13 @@
 export type User = { id: string; email: string; name: string };
-export type TripStatus = "planning" | "needs_input" | "draft" | "refused" | "failed" | "cancelled";
-export type Trip = { id: string; title: string; request_text: string; status: TripStatus; created_at: string };
+export type TripStatus = "planning" | "needs_input" | "draft" | "approved" | "refused" | "failed" | "cancelled";
+export type Trip = { id: string; title: string; request_text: string; status: TripStatus; created_at: string; approved_version: number | null };
 export type Question = { id: string; text: string; missing: string[] };
 export type Run = {
   id: string;
   status: "queued" | "running" | "waiting" | "succeeded" | "refused" | "failed" | "cancelled";
   question: Question | null;
   error: string | null;
+  change: string | null;
 };
 export type Flight = {
   id: string;
@@ -85,9 +86,15 @@ export type Plan = {
   tips: { text: string; page: { title: string; url: string } | null }[];
   sources: { name: string; url: string; checked_at: string }[];
   notices: string[];
+  // Only on a plan made by changing an earlier one.
+  change?: string;
+  differences?: string[];
   sample: boolean;
 };
-export type TripDetail = { trip: Trip; run: Run | null; plan: { version: number; plan: Plan; created_at: string } | null };
+export type PlanVersion = { id: string; version: number; plan: Plan; created_at: string };
+export type VersionInfo = { id: string; version: number; change: string | null; created_at: string };
+export type TripDetail = { trip: Trip; run: Run | null; plan: PlanVersion | null; versions: VersionInfo[] };
+export type Usage = { plans: number; plans_limit: number; limited: boolean };
 export type RunEvent = {
   seq: number;
   type: string;
@@ -130,6 +137,11 @@ export const api = {
   deleteTrip: (id: string) => call<null>("DELETE", `/trips/${id}`),
   answer: (id: string, question_id: string, answer: string) =>
     call<{ run_id: string }>("POST", `/trips/${id}/messages`, { question_id, answer }),
+  plan: (id: string) => call<PlanVersion>("GET", `/plans/${id}`),
+  approve: (planId: string) => call<null>("POST", `/plans/${planId}/decision`, { action: "approve" }),
+  revise: (planId: string, change: string) =>
+    call<{ run_id: string }>("POST", `/plans/${planId}/decision`, { action: "revise", change }),
+  usage: () => call<Usage>("GET", "/usage"),
   cancel: (runId: string) => call<null>("POST", `/runs/${runId}/cancel`),
 };
 
