@@ -67,9 +67,19 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		req.Resume = &agentclient.Resume{QuestionID: job.Args.QuestionID, Answer: job.Args.Answer}
 	}
 	finished := false
+	msg := "Planning could not be completed. Please try again in a few minutes."
 	err = w.Agents.Execute(ctx, id, req, func(ev agentclient.Event) error {
 		if ev.Type == "run.usage" {
 			return w.Store.SaveUsage(ctx, id, ev.Data)
+		}
+		if ev.Type == "run.problem" { // why this attempt is about to fail, in words for the traveller
+			var d struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(ev.Data, &d) == nil && d.Message != "" {
+				msg = d.Message
+			}
+			return nil
 		}
 		res, err := result(ev)
 		if err != nil {
@@ -103,7 +113,6 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		return err
 	}
 	log.Error("run failed", "error", err)
-	msg := "Planning could not be completed. Please try again in a few minutes."
 	if isPerm {
 		msg = perm.message
 	}
