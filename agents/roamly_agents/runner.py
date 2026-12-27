@@ -6,6 +6,16 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelConnectionError,
+    ModelInvalidRequestError,
+    ModelNotFoundError,
+    ModelPermissionDeniedError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
@@ -13,6 +23,38 @@ from .brain import AgentError
 from .guard import screen
 
 log = logging.getLogger(__name__)
+
+SETTINGS = "Whoever runs Roamly needs to check "
+# Trying again cannot fix these.
+SETUP_ERRORS = {
+    ModelAuthenticationError: f"The language model did not accept Roamly's key. {SETTINGS}the key in .env.",
+    ModelPermissionDeniedError: f"Roamly's key may not use this language model. {SETTINGS}the key and its project.",
+    ModelNotFoundError: f"The language model that Roamly is set to use was not found. {SETTINGS}MODEL_NAME in .env.",
+}
+# These may pass, so the run is tried again. The reason is shown if it still fails.
+PASSING_ERRORS = {
+    ModelRateLimitError: "The language model's usage limit has been reached. Please try again later.",
+    ModelTimeoutError: "The language model took too long to answer. Please try again in a few minutes.",
+    ModelConnectionError: "The language model could not be reached. Please try again in a few minutes.",
+    ModelAPIError: "The language model is having problems. Please try again in a few minutes.",
+}
+
+
+def classify(e: Exception) -> type[Exception]:
+    """The kind of model error, also for the errors that client libraries pass on as they are."""
+    # Gemini reports a wrong key as a bad request.
+    if isinstance(e, ModelInvalidRequestError) and "api key" in str(e).lower():
+        return ModelAuthenticationError
+    # Matched by name, because the clients use two versions of the same HTTP library.
+    names = {kind.__name__ for kind in type(e).__mro__}
+    if names & {"TimeoutError", "TimeoutException"}:
+        return ModelTimeoutError
+    return ModelConnectionError if "TransportError" in names else type(e)
+
+
+def reason(e: Exception, reasons: dict[Any, str]) -> str:
+    found = classify(e)
+    return next((text for kind, text in reasons.items() if issubclass(found, kind)), "")
 
 
 class Resume(BaseModel):
@@ -79,9 +121,14 @@ async def execute(graph: Any, run_id: str, req: Execute, limit_seconds: int) -> 
         # Work that was paid for counts towards the traveller's limit even when the run fails.
         state = await graph.aget_state(config)
         yield {"type": "run.usage", "data": state.values.get("usage", {})}
-        if not isinstance(e, AgentError):
-            raise
-        yield {"type": "run.error", "data": {"message": str(e)}}
+        if final := str(e) if isinstance(e, AgentError) else reason(e, SETUP_ERRORS):
+            if not isinstance(e, AgentError):
+                log.error("language model setup problem: %s", e)
+            yield {"type": "run.error", "data": {"message": final}}
+            return
+        if why := reason(e, PASSING_ERRORS):
+            yield {"type": "run.problem", "data": {"message": why}}
+        raise
 
 
 async def earlier(graph: Any, run_id: UUID) -> dict[str, Any]:
