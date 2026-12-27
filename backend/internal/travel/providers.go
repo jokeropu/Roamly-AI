@@ -2,6 +2,7 @@ package travel
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +76,9 @@ func (s *Service) once(ctx context.Context, build func() (*http.Request, error),
 		return true, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNoContent {
+		return false, nil // a valid answer with nothing in it
+	}
 	if res.StatusCode != http.StatusOK {
 		return res.StatusCode >= 500, httpStatus(res.StatusCode)
 	}
@@ -88,9 +93,9 @@ func get(base string, q url.Values) func() (*http.Request, error) {
 	return func() (*http.Request, error) { return http.NewRequest(http.MethodGet, base+"?"+q.Encode(), nil) }
 }
 
-func (s *Service) serpFlights(ctx context.Context, q FlightQuery) ([]Flight, string, error) {
+func (s *Service) serpFlights(ctx context.Context, q FlightQuery) (found[Flight], error) {
 	if s.Keys.SerpAPI == "" {
-		return nil, "", unavailable("flight search is not set up")
+		return found[Flight]{}, unavailable("flight search is not set up")
 	}
 	v := url.Values{"engine": {"google_flights"}, "departure_id": {q.Origin}, "arrival_id": {q.Destination}, "outbound_date": {q.DepartDate},
 		"currency": {q.Currency}, "adults": {strconv.Itoa(q.Adults)}, "hl": {"en"}, "type": {"2"}, "api_key": {s.Keys.SerpAPI}}
@@ -122,7 +127,7 @@ func (s *Service) serpFlights(ctx context.Context, q FlightQuery) ([]Flight, str
 	}
 	err := s.call(ctx, func() error { return s.take(ctx, "SerpApi", s.month(), s.Limits.SerpAPI) }, get(s.Base.SerpAPI, v), &out)
 	if err != nil {
-		return nil, "", err
+		return found[Flight]{}, err
 	}
 	covers := "1 traveller"
 	if q.Adults > 1 {
@@ -146,7 +151,7 @@ func (s *Service) serpFlights(ctx context.Context, q FlightQuery) ([]Flight, str
 			From: first.Dep.ID, To: last.Arr.ID, DepartAt: first.Dep.Time, ArriveAt: last.Arr.Time, Minutes: g.Minutes,
 			Stops: len(g.Flights) - 1, Price: g.Price, Currency: q.Currency, RoundTrip: q.ReturnDate != "", PriceCovers: covers})
 	}
-	return list, out.Meta.URL, nil
+	return found[Flight]{items: list, link: out.Meta.URL}, nil
 }
 
 type point struct {
@@ -191,10 +196,10 @@ func at(v []*float64, i int) *float64 {
 	return nil
 }
 
-func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) ([]WeatherDay, string, error) {
+func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) (found[WeatherDay], error) {
 	p, err := s.locate(ctx, place)
 	if err != nil {
-		return nil, "", err
+		return found[WeatherDay]{}, err
 	}
 	base, kind, shift, rain := s.Base.Forecast, "forecast", 0, "precipitation_probability_max"
 	// Forecasts reach about two weeks. Later trips show the same dates a year earlier.
@@ -214,7 +219,7 @@ func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) ([]We
 		} `json:"daily"`
 	}
 	if err := s.call(ctx, s.meteoSpend(ctx), get(base, v), &out); err != nil {
-		return nil, "", err
+		return found[WeatherDay]{}, err
 	}
 	var days []WeatherDay
 	for i := range out.Daily.Time {
@@ -225,16 +230,16 @@ func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) ([]We
 		days = append(days, WeatherDay{Date: a.AddDate(0, 0, i).Format(time.DateOnly), Kind: kind, MinC: *lo, MaxC: *hi,
 			RainChance: at(out.Daily.Chance, i), RainMM: at(out.Daily.Sum, i)})
 	}
-	return days, "https://open-meteo.com/", nil
+	return found[WeatherDay]{items: days, link: "https://open-meteo.com/"}, nil
 }
 
-func (s *Service) geoapify(ctx context.Context, q PlaceQuery) ([]Place, string, error) {
+func (s *Service) geoapify(ctx context.Context, q PlaceQuery) (found[Place], error) {
 	if s.Keys.Geoapify == "" {
-		return nil, "", unavailable("place search is not set up")
+		return found[Place]{}, unavailable("place search is not set up")
 	}
 	p, err := s.locate(ctx, q.Place)
 	if err != nil {
-		return nil, "", err
+		return found[Place]{}, err
 	}
 	v := url.Values{"categories": {category[q.Category]}, "filter": {fmt.Sprintf("circle:%f,%f,15000", p.Lon, p.Lat)},
 		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(q.Limit)}, "lang": {"en"}, "apiKey": {s.Keys.Geoapify}}
@@ -250,7 +255,7 @@ func (s *Service) geoapify(ctx context.Context, q PlaceQuery) ([]Place, string, 
 		} `json:"features"`
 	}
 	if err := s.call(ctx, func() error { return s.take(ctx, "Geoapify", s.day(), s.Limits.Geoapify) }, get(s.Base.Geoapify, v), &out); err != nil {
-		return nil, "", err
+		return found[Place]{}, err
 	}
 	var list []Place
 	for _, f := range out.Features {
@@ -258,12 +263,12 @@ func (s *Service) geoapify(ctx context.Context, q PlaceQuery) ([]Place, string, 
 			list = append(list, Place{ID: shortID("pl", x.PlaceID), Name: x.Name, Category: q.Category, Address: x.Formatted, Lat: x.Lat, Lon: x.Lon})
 		}
 	}
-	return list, "https://www.geoapify.com/", nil
+	return found[Place]{items: list, link: "https://www.geoapify.com/"}, nil
 }
 
-func (s *Service) tavily(ctx context.Context, q WebQuery) ([]WebPage, string, error) {
+func (s *Service) tavily(ctx context.Context, q WebQuery) (found[WebPage], error) {
 	if s.Keys.Tavily == "" {
-		return nil, "", unavailable("web search is not set up")
+		return found[WebPage]{}, unavailable("web search is not set up")
 	}
 	body, _ := json.Marshal(map[string]any{"query": q.Query, "max_results": 5, "search_depth": "basic"})
 	build := func() (*http.Request, error) {
@@ -278,7 +283,7 @@ func (s *Service) tavily(ctx context.Context, q WebQuery) ([]WebPage, string, er
 		Results []struct{ Title, URL, Content string } `json:"results"`
 	}
 	if err := s.call(ctx, func() error { return s.take(ctx, "Tavily", s.month(), s.Limits.Tavily) }, build, &out); err != nil {
-		return nil, "", err
+		return found[WebPage]{}, err
 	}
 	var list []WebPage
 	for _, r := range out.Results {
@@ -289,5 +294,147 @@ func (s *Service) tavily(ctx context.Context, q WebQuery) ([]WebPage, string, er
 		text := []rune(r.Content)
 		list = append(list, WebPage{ID: shortID("wb", r.URL), Title: r.Title, URL: r.URL, Excerpt: string(text[:min(len(text), 700)])})
 	}
-	return list, "", nil
+	return found[WebPage]{items: list}, nil
+}
+
+type money struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+}
+
+func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[Hotel], error) {
+	if s.Keys.Nuitee == "" {
+		return found[Hotel]{}, unavailable("hotel search is not set up")
+	}
+	p, err := s.locate(ctx, q.Place)
+	if err != nil {
+		return found[Hotel]{}, err
+	}
+	type occupancy struct {
+		Adults int `json:"adults"`
+	}
+	var rooms []occupancy
+	for left := q.Travellers; left > 0; left -= 2 {
+		rooms = append(rooms, occupancy{min(left, 2)})
+	}
+	in := map[string]any{"occupancies": rooms, "currency": "USD", "guestNationality": s.GuestNationality, "checkin": q.CheckIn, "checkout": q.CheckOut,
+		"latitude": p.Lat, "longitude": p.Lon, "radius": 8000, "limit": 40, "timeout": 8, "maxRatesPerHotel": 1, "includeHotelData": true}
+	if q.MinStars > 0 {
+		var stars []float64
+		for v := float64(q.MinStars); v <= 5; v += 0.5 {
+			stars = append(stars, v)
+		}
+		in["starRating"] = stars
+	}
+	body, _ := json.Marshal(in)
+	build := func() (*http.Request, error) {
+		r, err := http.NewRequest(http.MethodPost, s.Base.Nuitee, bytes.NewReader(body))
+		if err == nil {
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json")
+			r.Header.Set("X-API-Key", s.Keys.Nuitee)
+		}
+		return r, err
+	}
+	var out struct {
+		Sandbox bool `json:"sandbox"`
+		Data    []struct {
+			HotelID string `json:"hotelId"`
+			Rooms   []struct {
+				Price money `json:"offerRetailRate"`
+				Rates []struct {
+					Name  string `json:"name"`
+					Board string `json:"boardName"`
+					Price struct {
+						Taxes []struct {
+							money
+							Included bool `json:"included"`
+						} `json:"taxesAndFees"`
+					} `json:"retailRate"`
+					Cancel struct {
+						Tag string `json:"refundableTag"`
+					} `json:"cancellationPolicies"`
+				} `json:"rates"`
+			} `json:"roomTypes"`
+		} `json:"data"`
+		Hotels []struct {
+			ID      string  `json:"id"`
+			Name    string  `json:"name"`
+			Address string  `json:"address"`
+			Stars   float64 `json:"stars"`
+			Rating  float64 `json:"rating"`
+		} `json:"hotels"`
+	}
+	if err := s.call(ctx, func() error { return s.take(ctx, "Nuitee", s.day(), s.Limits.Nuitee) }, build, &out); err != nil {
+		return found[Hotel]{}, err
+	}
+	about := map[string]int{}
+	for i, h := range out.Hotels {
+		about[h.ID] = i
+	}
+	var list []Hotel
+	for _, d := range out.Data {
+		i, known := about[d.HotelID]
+		if !known || out.Hotels[i].Name == "" || len(d.Rooms) == 0 {
+			continue // a price without a hotel name is no use to a traveller
+		}
+		offer := d.Rooms[0]
+		for _, r := range d.Rooms[1:] {
+			if r.Price.Amount > 0 && r.Price.Amount < offer.Price.Amount {
+				offer = r
+			}
+		}
+		if offer.Price.Amount <= 0 || len(offer.Rates) == 0 {
+			continue
+		}
+		h := Hotel{ID: shortID("ht", d.HotelID, q.CheckIn, offer.Price.Amount), Name: out.Hotels[i].Name, Address: out.Hotels[i].Address,
+			Stars: out.Hotels[i].Stars, Rating: out.Hotels[i].Rating, Room: offer.Rates[0].Name, Board: offer.Rates[0].Board, Refundable: true,
+			CheckIn: q.CheckIn, CheckOut: q.CheckOut, Nights: nights, Rooms: len(rooms), Total: offer.Price.Amount, Currency: offer.Price.Currency}
+		usable := true
+		for _, r := range offer.Rates {
+			h.Refundable = h.Refundable && r.Cancel.Tag == "RFN"
+			for _, t := range r.Price.Taxes {
+				if t.Included || t.Amount == 0 {
+					continue
+				}
+				// A fee in another currency cannot be added safely, so the offer is left out.
+				usable = usable && t.Currency == h.Currency
+				h.PayAtHotel += t.Amount
+			}
+		}
+		if usable {
+			list = append(list, h)
+		}
+	}
+	slices.SortFunc(list, func(a, b Hotel) int { return cmp.Compare(a.Total+a.PayAtHotel, b.Total+b.PayAtHotel) })
+	return found[Hotel]{items: spread(list, 10), test: out.Sandbox}, nil
+}
+
+// spread keeps n items evenly across a sorted list, so both cheap and expensive choices remain.
+func spread[T any](list []T, n int) []T {
+	if len(list) <= n {
+		return list
+	}
+	out := make([]T, n)
+	for i := range n {
+		out[i] = list[i*(len(list)-1)/(n-1)]
+	}
+	return out
+}
+
+func (s *Service) frankfurter(ctx context.Context, q RateQuery) (found[Rate], error) {
+	build := func() (*http.Request, error) {
+		return http.NewRequest(http.MethodGet, s.Base.Frankfurter+"/"+q.From+"/"+q.To, nil)
+	}
+	var out struct {
+		Date string  `json:"date"`
+		Rate float64 `json:"rate"`
+	}
+	if err := s.call(ctx, func() error { return s.take(ctx, "Frankfurter", s.day(), s.Limits.Frankfurter) }, build, &out); err != nil {
+		return found[Rate]{}, err
+	}
+	if out.Rate <= 0 {
+		return found[Rate]{}, nil
+	}
+	return found[Rate]{items: []Rate{{From: q.From, To: q.To, Rate: out.Rate, Date: out.Date}}, link: "https://frankfurter.dev/"}, nil
 }

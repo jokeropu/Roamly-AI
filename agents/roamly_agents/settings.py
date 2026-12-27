@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
+DEFAULT_MODELS = {"google": "gemini-3.8-flash", "groq": "openai/gpt-oss-120b"}
+
 
 class Settings(BaseSettings):
     agent_token: str
@@ -12,17 +14,26 @@ class Settings(BaseSettings):
     # "sample" plans with fixed rules and needs no key. It is for trying the app, not for real trips.
     model_provider: Literal["sample", "google", "groq"] = "sample"
     model_name: str = ""
+    # Used when the main model fails.
+    fallback_provider: Literal["", "google", "groq"] = ""
+    fallback_model_name: str = ""
     google_api_key: str = ""
     groq_api_key: str = ""
-    max_model_calls: int = 20
+    max_model_calls: int = 30
     run_timeout_seconds: int = 240
 
     @model_validator(mode="after")
     def check_model(self) -> "Settings":
-        if self.model_provider != "sample" and not self.model_name:
-            self.model_name = {"google": "gemini-3.8-flash", "groq": "openai/gpt-oss-120b"}[self.model_provider]
-        if self.model_provider == "google" and not self.google_api_key:
-            raise ValueError("GOOGLE_API_KEY is required when MODEL_PROVIDER is google")
-        if self.model_provider == "groq" and not self.groq_api_key:
-            raise ValueError("GROQ_API_KEY is required when MODEL_PROVIDER is groq")
+        if self.fallback_provider and self.model_provider == "sample":
+            raise ValueError("FALLBACK_PROVIDER needs MODEL_PROVIDER to be google or groq")
+        self.model_name = self.model_name or DEFAULT_MODELS.get(self.model_provider, "")
+        self.fallback_model_name = self.fallback_model_name or DEFAULT_MODELS.get(self.fallback_provider, "")
+        for setting, provider in (
+            ("MODEL_PROVIDER", self.model_provider),
+            ("FALLBACK_PROVIDER", self.fallback_provider),
+        ):
+            if provider == "google" and not self.google_api_key:
+                raise ValueError(f"GOOGLE_API_KEY is required when {setting} is google")
+            if provider == "groq" and not self.groq_api_key:
+                raise ValueError(f"GROQ_API_KEY is required when {setting} is groq")
         return self

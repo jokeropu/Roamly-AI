@@ -32,10 +32,14 @@ type Tools struct {
 	SerpAPIKey   string
 	GeoapifyKey  string
 	TavilyKey    string
+	NuiteeKey    string
+	Nationality  string
 	SerpAPILimit int
 	GeoLimit     int
 	TavilyLimit  int
 	MeteoLimit   int
+	NuiteeLimit  int
+	RateLimit    int
 }
 
 func get(k, def string) string {
@@ -101,6 +105,8 @@ func LoadTools() (Tools, error) {
 		SerpAPIKey:  get("SERPAPI_API_KEY", ""),
 		GeoapifyKey: get("GEOAPIFY_API_KEY", ""),
 		TavilyKey:   get("TAVILY_API_KEY", ""),
+		NuiteeKey:   get("NUITEE_API_KEY", ""),
+		Nationality: strings.ToUpper(get("GUEST_NATIONALITY", "US")),
 	}
 	var errs []error
 	for _, l := range []struct {
@@ -112,6 +118,8 @@ func LoadTools() (Tools, error) {
 		{"GEOAPIFY_DAILY_LIMIT", 2900, &c.GeoLimit},
 		{"TAVILY_MONTHLY_LIMIT", 950, &c.TavilyLimit},
 		{"OPEN_METEO_DAILY_LIMIT", 9000, &c.MeteoLimit},
+		{"NUITEE_DAILY_LIMIT", 1000, &c.NuiteeLimit},
+		{"FRANKFURTER_DAILY_LIMIT", 1000, &c.RateLimit},
 	} {
 		n, err := num(l.key, l.def)
 		*l.dst = n
@@ -122,6 +130,9 @@ func LoadTools() (Tools, error) {
 	}
 	if c.Token == "" {
 		errs = append(errs, errors.New("TOOLS_TOKEN is required"))
+	}
+	if len(c.Nationality) != 2 {
+		errs = append(errs, errors.New("GUEST_NATIONALITY must be a two-letter country code"))
 	}
 	if c.Mode != "sample" && c.Mode != "live" {
 		errs = append(errs, errors.New("TRAVEL_DATA_MODE must be sample or live"))

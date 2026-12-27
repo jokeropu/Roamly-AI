@@ -3,6 +3,7 @@ package travel
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,10 +45,11 @@ func service(t *testing.T, live bool, h http.HandlerFunc) *Service {
 	t.Cleanup(srv.Close)
 	return &Service{Live: live, HTTP: srv.Client(), Cache: &memCache{data: map[string][]byte{}, used: map[string]int{}},
 		Now:    func() time.Time { return time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC) },
-		Keys:   Keys{"serp-secret", "geo-secret", "tav-secret"},
-		Limits: Limits{SerpAPI: 2, Geoapify: 5, Tavily: 5, OpenMeteo: 20},
+		Keys:   Keys{"serp-secret", "geo-secret", "tav-secret", "nui-secret"},
+		Limits: Limits{SerpAPI: 2, Geoapify: 5, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
 		Base: BaseURLs{SerpAPI: srv.URL + "/serp", Geocode: srv.URL + "/geocode", Forecast: srv.URL + "/forecast",
-			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", Tavily: srv.URL + "/tavily"}}
+			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", Tavily: srv.URL + "/tavily",
+			Nuitee: srv.URL + "/nuitee", Frankfurter: srv.URL + "/fx"}, GuestNationality: "US"}
 }
 
 var flightQuery = FlightQuery{Origin: "dac", Destination: "HND", DepartDate: "2027-03-05", ReturnDate: "2027-03-08", Adults: 2, Currency: "usd"}
@@ -176,5 +178,83 @@ func TestSamplesAreLabelledAndRepeatable(t *testing.T) {
 	a, b := s.Flights(context.Background(), flightQuery), s.Flights(context.Background(), flightQuery)
 	if !a.Sample || a.Source != "Sample data" || len(a.Items) == 0 || a.Items[0] != b.Items[0] {
 		t.Errorf("got %+v and %+v", a, b)
+	}
+}
+
+const nuiteeReply = `{"sandbox":%v,"data":[
+{"hotelId":"a","roomTypes":[
+ {"offerRetailRate":{"amount":400,"currency":"USD"},"rates":[{"name":"Suite"}]},
+ {"offerRetailRate":{"amount":300,"currency":"USD"},"rates":[
+  {"name":"Double","boardName":"Room Only","retailRate":{"taxesAndFees":[{"included":true,"amount":9,"currency":"USD"},{"included":false,"amount":12,"currency":"USD"}]},"cancellationPolicies":{"refundableTag":"RFN"}},
+  {"name":"Single","retailRate":{"taxesAndFees":null},"cancellationPolicies":{"refundableTag":"NRFN"}}]}]},
+{"hotelId":"unnamed","roomTypes":[{"offerRetailRate":{"amount":1,"currency":"USD"},"rates":[{}]}]},
+{"hotelId":"b","roomTypes":[{"offerRetailRate":{"amount":90,"currency":"USD"},"rates":[{"name":"Twin","retailRate":{"taxesAndFees":[{"included":false,"amount":5,"currency":"EUR"}]}}]}]},
+{"hotelId":"c","roomTypes":[{"offerRetailRate":{"amount":200,"currency":"USD"},"rates":[{"name":"Twin","cancellationPolicies":{"refundableTag":"RFN"}}]}]}],
+"hotels":[{"id":"a","name":"Hotel A","address":"1 Road","stars":4,"rating":8.1},{"id":"b","name":"Hotel B"},{"id":"c","name":"Hotel C"}]}`
+
+func TestHotels(t *testing.T) {
+	for _, sandbox := range []bool{true, false} {
+		s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/geocode" {
+				w.Write([]byte(`{"results":[{"latitude":35,"longitude":139,"country":"Japan"}]}`))
+				return
+			}
+			var in struct {
+				Occupancies []struct{ Adults int }
+				Checkin     string
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			if r.Header.Get("X-API-Key") != "nui-secret" || len(in.Occupancies) != 2 || in.Occupancies[1].Adults != 1 || in.Checkin != "2027-03-05" {
+				t.Errorf("unexpected request %+v", in)
+			}
+			fmt.Fprintf(w, nuiteeReply, sandbox)
+		})
+		r := s.Hotels(context.Background(), HotelQuery{Place: "Tokyo, Japan", CheckIn: "2027-03-05", CheckOut: "2027-03-08", Travellers: 3})
+		if r.Status != "ok" || r.Sample != sandbox || len(r.Items) != 2 || r.Items[0].Name != "Hotel C" {
+			t.Fatalf("got %+v", r)
+		}
+		if h := r.Items[1]; h.Total != 300 || h.PayAtHotel != 12 || h.Refundable || h.Nights != 3 || h.Rooms != 2 || h.Room != "Double" {
+			t.Errorf("got %+v", h)
+		}
+	}
+}
+
+func TestNoHotelsIsUnavailable(t *testing.T) {
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/geocode" {
+			w.Write([]byte(`{"results":[{"latitude":35,"longitude":139}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	q := HotelQuery{Place: "Tokyo", CheckIn: "2027-03-05", CheckOut: "2027-03-08", Travellers: 1}
+	if r := s.Hotels(context.Background(), q); r.Status != "unavailable" || r.Reason != "Nuitee returned no results" {
+		t.Errorf("got %+v", r)
+	}
+	q.CheckOut = q.CheckIn
+	if r := s.Hotels(context.Background(), q); r.Status != "unavailable" {
+		t.Errorf("zero nights accepted: %+v", r)
+	}
+}
+
+func TestExchangeRate(t *testing.T) {
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fx/USD/BDT" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		w.Write([]byte(`{"date":"2027-01-08","base":"USD","quote":"BDT","rate":121.5}`))
+	})
+	if r := s.ExchangeRate(context.Background(), RateQuery{"usd", "bdt"}); len(r.Items) != 1 || r.Items[0].Rate != 121.5 || r.Items[0].Date != "2027-01-08" {
+		t.Errorf("got %+v", r)
+	}
+	if r := s.ExchangeRate(context.Background(), RateQuery{"USD", "../x"}); r.Status != "unavailable" {
+		t.Errorf("bad code accepted: %+v", r)
+	}
+}
+
+func TestSpreadKeepsBothEnds(t *testing.T) {
+	list := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	if got := spread(list, 3); got[0] != 0 || got[1] != 5 || got[2] != 10 {
+		t.Errorf("got %v", got)
 	}
 }
