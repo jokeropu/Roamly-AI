@@ -203,7 +203,7 @@ func TestReasonIsShownWhenEveryTryFails(t *testing.T) {
 	})
 	c := a.user("a@example.com")
 	x := a.trip(c)
-	if got := strings.Join(a.stream(c, x.Run, 0), " "); got != "agent.started run.retrying agent.started run.retrying agent.started run.failed" {
+	if got := strings.Join(a.stream(c, x.Run, 0), " "); got != "agent.started run.retrying agent.started run.retrying agent.started run.retrying agent.started run.failed" {
 		t.Errorf("events: %s", got)
 	}
 	if d := a.detail(c, x.Trip); d.Run.Error == nil || *d.Run.Error != "The model is busy." {
