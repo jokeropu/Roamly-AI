@@ -64,6 +64,11 @@ async def healthz(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.delete("/internal/runs/{run_id}", dependencies=[Depends(authorised)], status_code=204)
+async def forget(run_id: UUID, request: Request) -> None:
+    await request.app.state.graph.checkpointer.adelete_thread(str(run_id))
+
+
 @app.post("/internal/runs/{run_id}/execute", dependencies=[Depends(authorised)])
 async def run(run_id: UUID, body: Execute, request: Request) -> StreamingResponse:
     async def lines() -> AsyncIterator[str]:

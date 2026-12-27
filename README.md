@@ -51,8 +51,26 @@ one covers all users together, so set it to suit your model key's allowance.
 
 Google may use free-tier content to improve its products, so do not enter personal details with a free key.
 
-For production, set `APP_ENV=production`, `DEV_LOGIN=false`, an `https` `PUBLIC_URL` and the Google sign-in keys.
-The sign-in return address to register with Google is `<PUBLIC_URL>/api/auth/google/callback`.
+## Put it on a server
+
+You need a Linux server with Docker, at least 2 GB of memory, ports 80 and 443 open, and a domain name that points to it.
+
+1. Run `scripts/setup.sh`. In `.env`, set `DOMAIN=trips.example.com`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, plus the model and travel keys you use. In the Google console, register `https://<DOMAIN>/api/auth/google/callback` as the return address.
+2. Start it. Caddy gets the https certificate by itself.
+
+   ```sh
+   docker compose -f compose.yaml -f compose.prod.yaml up --build --detach
+   ```
+
+The `backup` service saves the whole database to `backups/` once a day and keeps 14 days, or `BACKUP_KEEP_DAYS`. Copy that
+folder to another machine too, because a copy on the same server is lost with it. The files hold personal data, and a
+deleted trip stays in them until they expire.
+
+To go back to a saved copy, which replaces all current data:
+
+```sh
+scripts/restore.sh backups/roamly-20270101-030000.dump
+```
 
 ## How it fits together
 

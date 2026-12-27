@@ -139,7 +139,7 @@ async def test_a_daily_limit_is_not_waited_for(gemini, hint):
 
 async def test_a_limit_that_stays_is_reported(gemini):
     brain, answers = gemini
-    answers += [limit("Minute", "20s")] * 2
+    answers += [limit("Minute", "20s")] * 3
     with pytest.raises(ModelRateLimitError):
         await brain.review(TRIP, [], DRAFT, {}, Meter(0, 9))
-    assert len(brain.waited) == 1 and not answers
+    assert len(brain.waited) == 2 and not answers

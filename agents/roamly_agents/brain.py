@@ -30,6 +30,7 @@ MAX_TOOL_CALLS = 5
 REST_SECONDS = 300
 BUSY_SECONDS = 3
 MAX_WAIT_SECONDS = 65
+MAX_WAITS = 2
 
 
 def wait_for(e: Exception) -> float | None:
@@ -128,31 +129,30 @@ class ModelBrain:
     ) -> Any:
         """Ask the main model, then the backup. A model that failed rests for five minutes if another can answer.
 
-        When none answers but one should soon, wait for it once."""
+        When none answers but one should soon, wait for it, at most MAX_WAITS times."""
         awake = [i for i in range(len(self.models)) if self._rest_until[i] <= self._clock()]
         order = awake or list(range(len(self.models)))
-        waits: list[tuple[float, int]] = []
-        for n, i in enumerate(order):
-            m.start()
-            try:
-                return await prepare(self.models[i]).ainvoke(messages)
-            except Exception as e:
-                self._rest_until[i] = self._clock() + REST_SECONDS
-                if (seconds := wait_for(e)) is not None:
-                    waits.append((seconds, i))
-                if n == len(order) - 1 and not waits:
-                    raise
-                log.warning("model %d failed (%s)", i + 1, type(e).__name__)
-        if not waits:
-            raise RuntimeError("no model is configured")
-        # No model answered, but one should soon. Wait for it once.
-        seconds, i = min(waits)
-        log.warning("waiting %.0f s for model %d", seconds, i + 1)
-        await self._sleep(seconds)
-        m.start()
-        answer = await prepare(self.models[i]).ainvoke(messages)
-        self._rest_until[i] = 0.0
-        return answer
+        for tries_left in range(MAX_WAITS, -1, -1):
+            waits: list[tuple[float, int]] = []
+            for i in order:
+                m.start()
+                try:
+                    answer = await prepare(self.models[i]).ainvoke(messages)
+                except Exception as e:
+                    self._rest_until[i] = self._clock() + REST_SECONDS
+                    if (seconds := wait_for(e)) is not None:
+                        waits.append((seconds, i))
+                    if i == order[-1] and not (waits and tries_left):
+                        raise
+                    log.warning("model %d failed (%s)", i + 1, type(e).__name__)
+                else:
+                    self._rest_until[i] = 0.0
+                    return answer
+            seconds, i = min(waits)
+            log.warning("waiting %.0f s for model %d", seconds, i + 1)
+            await self._sleep(seconds)
+            order = [i]
+        raise RuntimeError("no model is configured")
 
     async def _ask(self, schema: type[T], system: str, content: str, m: Meter) -> T:
         messages: list[BaseMessage] = [SystemMessage(f"{system}\n{DATA_RULE}"), HumanMessage(content)]
