@@ -1,9 +1,21 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, Route, Routes, useNavigate } from "react-router-dom";
 import { ApiError, api, message, type Trip, type TripStatus, type Usage, type User } from "./api";
+import { PreferencesPage } from "./PreferencesPage";
+import { SharedPage } from "./SharedPage";
 import { TripPage } from "./TripPage";
 
+/** A shared plan needs no account, so it is decided before anything asks who is signed in. */
 export function App() {
+  return (
+    <Routes>
+      <Route path="/shared/:token" element={<SharedPage />} />
+      <Route path="*" element={<Account />} />
+    </Routes>
+  );
+}
+
+function Account() {
   const [user, setUser] = useState<User | null>();
   const [error, setError] = useState("");
   const load = () =>
@@ -21,12 +33,14 @@ export function App() {
       <header className="bar">
         <Link to="/" className="brand"><img src="/icon.svg" alt="" width="28" height="28" />Roamly AI</Link>
         <span className="quiet email">{user.email}</span>
+        <Link to="/preferences">Preferences</Link>
         <button className="plain" onClick={() => api.logout().then(() => setUser(null)).catch((e) => setError(message(e)))}>
           Sign out
         </button>
       </header>
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/preferences" element={<PreferencesPage />} />
         <Route path="/trips/:id" element={<TripPage />} />
         <Route path="*" element={<main className="narrow"><h1>Page not found</h1><Link to="/">Go to your trips</Link></main>} />
       </Routes>

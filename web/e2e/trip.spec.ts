@@ -97,3 +97,70 @@ test("a change that is not about the trip leaves the plan alone", async ({ page 
   await expect(page.locator(".day")).toHaveCount(2);
   await expect(page.getByLabel("Or ask for a change")).toBeVisible();
 });
+
+test("preferences fill a gap, and a shared link works without an account", async ({ page, browser }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Preferences" }).click();
+  await page.getByLabel("Home city").fill("Dhaka");
+  await page.getByLabel("Pace").selectOption("Slow");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await page.getByRole("link", { name: "All trips" }).click();
+  await page.getByLabel("Where to next?").fill(`3 days in Tokyo starting ${date(30)} with a budget of $4321`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.getByText("You leave from Dhaka, your saved home city.")).toBeVisible();
+  await expect(page.locator(".day li")).toHaveCount(6);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Add to calendar" }).click();
+  expect((await download).suggestedFilename()).toBe("roamly-trip.ics");
+
+  await page.getByRole("button", { name: "Create a share link" }).click();
+  const link = await page.getByLabel(/Anyone with this link/).inputValue();
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto(link);
+  await expect(guest.locator(".day")).toHaveCount(3);
+  await expect(guest.getByRole("button")).toHaveCount(0);
+  await expect(guest.getByText("4,321")).toHaveCount(0);
+  await expect(guest.getByText("Dhaka")).toHaveCount(0);
+  expect(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.getByRole("button", { name: "Stop sharing" }).click();
+  await expect(page.getByRole("button", { name: "Create a share link" })).toBeVisible();
+  await guest.reload();
+  await expect(guest.getByRole("alert")).toContainText("does not work any more");
+});
+
+test("each day has a map, and printing leaves the controls out", async ({ page }) => {
+  // Sample places have no position, so this test gives them one. Map images are answered here, not by a real server.
+  await page.route("**/api/trips/*", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    let n = 0;
+    for (const d of body.plan?.plan.days ?? []) {
+      for (const i of d.items) if (i.place) Object.assign(i.place, { lat: 35.68 + 0.01 * n, lon: 139.7 + 0.01 * n++, name: "<b>Place</b>" });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  const referers: (string | undefined)[] = [];
+  await page.route("https://tile.openstreetmap.org/**", async (route) => {
+    referers.push((await route.request().allHeaders()).referer);
+    await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' });
+  });
+  await signIn(page);
+  await page.getByLabel("Where to next?").fill(`2 days in Tokyo from Dhaka starting ${date(30)}`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.locator(".pin")).toHaveText(["1", "2", "3"]);
+  await expect(page.getByText("© OpenStreetMap contributors")).toBeVisible();
+  await expect.poll(() => referers.length).toBeGreaterThan(0);
+  expect(new Set(referers)).toEqual(new Set([new URL(page.url()).origin + "/"]));
+  await page.locator(".pin").last().click();
+  await expect(page.locator(".leaflet-popup-content")).toHaveText("<b>Place</b>");
+  await page.locator(".map-section .idea").nth(1).click();
+  await expect(page.locator(".pin")).toHaveCount(3);
+
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".day")).toHaveCount(2);
+  for (const hidden of [".map", ".take", ".decide", ".bar"]) await expect(page.locator(hidden)).toBeHidden();
+});

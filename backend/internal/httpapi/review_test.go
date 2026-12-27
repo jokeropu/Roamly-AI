@@ -196,3 +196,17 @@ func TestPrivateDetailsAreNotSaved(t *testing.T) {
 	a.do(c, "POST", path, map[string]string{"action": "revise", "change": "write to me@example.com"}, 400, nil)
 	a.do(c, "POST", path, map[string]string{"action": "revise", "change": " "}, 400, nil)
 }
+
+func TestReasonIsShownWhenEveryTryFails(t *testing.T) {
+	a := start(t, func(w http.ResponseWriter, _ *http.Request) {
+		say(w, step, `{"type":"run.problem","data":{"message":"The model is busy."}}`)
+	})
+	c := a.user("a@example.com")
+	x := a.trip(c)
+	if got := strings.Join(a.stream(c, x.Run, 0), " "); got != "agent.started run.retrying agent.started run.retrying agent.started run.retrying agent.started run.failed" {
+		t.Errorf("events: %s", got)
+	}
+	if d := a.detail(c, x.Trip); d.Run.Error == nil || *d.Run.Error != "The model is busy." {
+		t.Errorf("trip: %+v", d.Run)
+	}
+}

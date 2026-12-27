@@ -71,6 +71,7 @@ type TripDetail struct {
 	Run      *Run          `json:"run"`
 	Plan     *PlanVersion  `json:"plan"`
 	Versions []VersionInfo `json:"versions"`
+	Share    *Share        `json:"share"`
 }
 
 // Limits apply to the last 24 hours.
@@ -244,6 +245,16 @@ func (s *Store) TripDetail(ctx context.Context, userID, tripID string) (TripDeta
 		err := r.Scan(&v.ID, &v.Version, &v.Change, &v.CreatedAt)
 		return v, err
 	})
+	if err != nil {
+		return d, err
+	}
+	var sh Share
+	err = s.Pool.QueryRow(ctx, `SELECT s.token, p.version FROM shares s JOIN plan_versions p ON p.id = s.plan_id WHERE s.trip_id = $1`, tripID).
+		Scan(&sh.Token, &sh.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, nil
+	}
+	d.Share = &sh
 	return d, err
 }
 
@@ -416,16 +427,22 @@ type RunInput struct {
 	Status      string
 	BaseRunID   *string // the run that made the plan being changed
 	Change      *string
+	Preferences Preferences
 }
 
 func (s *Store) StartRun(ctx context.Context, runID string) (RunInput, error) {
 	var in RunInput
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var userID string
 		if err := tx.QueryRow(ctx, `
-			SELECT t.id, t.request_text, r.status, p.run_id, r.change FROM runs r JOIN trips t ON t.id = r.trip_id
+			SELECT t.id, t.user_id, t.request_text, r.status, p.run_id, r.change FROM runs r JOIN trips t ON t.id = r.trip_id
 			LEFT JOIN plan_versions p ON p.id = r.base_plan_id WHERE r.id = $1 FOR UPDATE OF r`, runID).
-			Scan(&in.TripID, &in.RequestText, &in.Status, &in.BaseRunID, &in.Change); err != nil {
+			Scan(&in.TripID, &userID, &in.RequestText, &in.Status, &in.BaseRunID, &in.Change); err != nil {
 			return missing(err)
+		}
+		var err error
+		if in.Preferences, err = preferences(ctx, tx, userID); err != nil {
+			return err
 		}
 		if in.Status == "queued" {
 			in.Status = "running"

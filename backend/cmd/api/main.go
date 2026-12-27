@@ -48,7 +48,7 @@ func run() error {
 	}
 	st := &store.Store{Pool: pool}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: cfg.AgentURL, Token: cfg.AgentToken, HTTP: &http.Client{}}})
+	river.AddWorker(workers, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: cfg.AgentURL, Token: cfg.AgentToken, HTTP: &http.Client{}}, RetryAfter: 10 * time.Second})
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:               slog.Default(),
 		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: cfg.Workers}},
@@ -67,7 +67,7 @@ func run() error {
 
 	api := &httpapi.API{
 		Store: st, Queue: runs.Queue{Client: jobs}, Hub: hub,
-		DevLogin: cfg.DevLogin, Limits: store.Limits{Runs: cfg.RunsPerDay, ModelCalls: cfg.ModelCallsPerUser, AllModelCalls: cfg.ModelCallsPerDay}, StaticDir: cfg.StaticDir, Done: ctx.Done(),
+		DevLogin: cfg.DevLogin, Limits: store.Limits{Runs: cfg.RunsPerDay, ModelCalls: cfg.ModelCallsPerUser, AllModelCalls: cfg.ModelCallsPerDay}, StaticDir: cfg.StaticDir, MapTiles: cfg.MapTiles, MapCredit: cfg.MapCredit, Done: ctx.Done(),
 		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
 			RedirectURL: cfg.PublicURL + "/api/auth/google/callback"},
 	}
