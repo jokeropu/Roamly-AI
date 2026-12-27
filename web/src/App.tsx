@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ApiError, api, message, type Trip, type TripStatus, type User } from "./api";
+import { ApiError, api, message, type Trip, type TripStatus, type Usage, type User } from "./api";
 import { TripPage } from "./TripPage";
 
 export function App() {
@@ -69,6 +69,7 @@ const STATUS: Record<TripStatus, string> = {
   planning: "Planning",
   needs_input: "Needs an answer",
   draft: "Plan ready",
+  approved: "Approved",
   refused: "Not a trip",
   failed: "Failed",
   cancelled: "Cancelled",
@@ -76,12 +77,14 @@ const STATUS: Record<TripStatus, string> = {
 
 function Home() {
   const [trips, setTrips] = useState<Trip[]>();
+  const [usage, setUsage] = useState<Usage>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const go = useNavigate();
   useEffect(() => {
     api.trips().then(setTrips).catch((e) => setError(message(e)));
+    api.usage().then(setUsage).catch(() => {}); // only a hint, so the page works without it
   }, []);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -113,6 +116,13 @@ function Home() {
         </div>
         {error && <p role="alert" className="error">{error}</p>}
       </form>
+      {usage && (
+        <p className={usage.limited ? "warn" : "quiet"}>
+          {usage.limited
+            ? "You have reached your planning limit. It frees up over the next 24 hours."
+            : `${usage.plans} of ${usage.plans_limit} plans and changes used in the last 24 hours.`}
+        </p>
+      )}
       <h2>Your trips</h2>
       {trips?.length === 0 && <p className="quiet">Plans you make are saved here.</p>}
       <ul className="trips">

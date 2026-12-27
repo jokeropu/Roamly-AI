@@ -4,11 +4,13 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from .brain import AgentError
+from .guard import screen
 
 log = logging.getLogger(__name__)
 
@@ -18,8 +20,14 @@ class Resume(BaseModel):
     answer: str = Field(max_length=500)
 
 
+class Revise(BaseModel):
+    base_run_id: UUID
+    change: str = Field(min_length=1, max_length=1000)
+
+
 class Execute(BaseModel):
     request_text: str = Field(min_length=1, max_length=2000)
+    revise: Revise | None = None
     resume: Resume | None = None
 
 
@@ -44,6 +52,8 @@ async def execute(graph: Any, run_id: str, req: Execute, limit_seconds: int) -> 
                     "notices": [],
                     "usage": {},
                 }
+                if req.revise:
+                    graph_input |= {"change": req.revise.change, "base": await earlier(graph, req.revise.base_run_id)}
             elif state.interrupts:
                 # A repeated job may carry the answer to an earlier question.
                 if req.resume and state.interrupts[0].value["id"] == req.resume.question_id:
@@ -57,8 +67,22 @@ async def execute(graph: Any, run_id: str, req: Execute, limit_seconds: int) -> 
             async for event in graph.astream(graph_input, config, stream_mode="custom"):
                 yield event
             yield closing(await graph.aget_state(config))
-    except AgentError as e:
+    except Exception as e:
+        # Work that was paid for counts towards the traveller's limit even when the run fails.
+        state = await graph.aget_state(config)
+        yield {"type": "run.usage", "data": state.values.get("usage", {})}
+        if not isinstance(e, AgentError):
+            raise
         yield {"type": "run.error", "data": {"message": str(e)}}
+
+
+async def earlier(graph: Any, run_id: UUID) -> dict[str, Any]:
+    """What a change needs from the run that made the plan."""
+    values = (await graph.aget_state({"configurable": {"thread_id": str(run_id)}})).values
+    if not values.get("plan"):
+        raise AgentError("This plan can no longer be changed. Please start a new trip.")
+    base = {k: values.get(k, []) for k in ("trip", "draft", "notices", "plan")}
+    return base | {"results": [screen(r) for r in values["results"]]}
 
 
 def closing(state: Any) -> Event:
@@ -67,7 +91,11 @@ def closing(state: Any) -> Event:
     if state.interrupts:
         return {"type": "run.waiting", "data": {"question": state.interrupts[0].value, "usage": usage}}
     if values.get("refused"):
-        message = "Roamly can only help with planning trips. Tell me where and when you would like to travel."
+        message = (
+            "That does not look like a change to this trip, so the plan is as it was. Tell me what to change in it."
+            if values.get("change")
+            else "Roamly can only help with planning trips. Tell me where and when you would like to travel."
+        )
         return {"type": "run.refused", "data": {"message": message, "usage": usage}}
     plan = values["plan"]
     return {"type": "plan.ready", "data": {"title": plan["title"], "plan": plan, "usage": usage}}

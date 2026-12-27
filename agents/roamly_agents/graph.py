@@ -2,6 +2,9 @@
 
 Intake, with a pause for missing details, then a supervisor and parallel specialists. After that the itinerary is
 written, checked by code and reviewed, and goes back to the writer at most twice.
+
+A change to a finished plan is a new run that starts from the earlier run's saved results. Only the specialists that
+the change affects search again. The earlier run is never altered, so its plan stays available.
 """
 
 import datetime as dt
@@ -16,16 +19,20 @@ from langgraph.types import Send, interrupt
 
 from .brain import AgentError, Brain, Meter
 from .budget import currencies_to_convert, work_out
+from .guard import clean, screen
 from .models import Draft, TripRequest
-from .planning import build_plan, faults, question_text, repair
+from .options import brief
+from .planning import build_plan, differences, faults, question_text, repair
 from .toolbox import Toolbox
 
 log = logging.getLogger(__name__)
 
 MAX_QUESTIONS = 3
+GAVE_UP = "I still could not work out the trip details. Start a new trip with the places, date and length."
 MAX_REWRITES = 2
 LABELS = {
     "intake": "Reading your request",
+    "revise": "Reading your change",
     "supervisor": "Choosing specialists",
     "flights": "Finding flights",
     "stays": "Finding hotels",
@@ -34,6 +41,19 @@ LABELS = {
     "itinerary": "Writing the itinerary",
     "costs": "Adding up costs",
     "reviewer": "Reviewing the plan",
+}
+TOOLS = {
+    "flights": ("search_flights",),
+    "stays": ("search_hotels",),
+    "weather": ("get_weather",),
+    "activities": ("search_places", "search_web"),
+}
+# When one of these changes, what the specialist found before no longer fits.
+DEPENDS_ON = {
+    "flights": ("origin_city", "destination_city", "start_date", "days", "travellers"),
+    "stays": ("destination_city", "start_date", "days", "travellers"),
+    "weather": ("destination_city", "start_date", "days"),
+    "activities": ("destination_city",),
 }
 
 
@@ -57,10 +77,43 @@ class State(TypedDict, total=False):
     rewrites: int
     review: dict[str, Any]
     plan: dict[str, Any]
+    # Only for a change to an earlier plan.
+    change: str
+    base: dict[str, Any]
 
 
 def emit(kind: str, agent: str, **data: Any) -> None:
     get_stream_writer()({"type": kind, "data": {"agent": agent, "label": LABELS[agent], **data}})
+
+
+def topic(agent: str) -> str:
+    return LABELS[agent].split(" ", 1)[1].capitalize()
+
+
+def allowed(trip: TripRequest) -> dict[str, bool]:
+    """Specialists that can help with this trip. A flight search needs a starting city."""
+    return {
+        "flights": trip.wants_flights and bool(trip.origin_city),
+        "stays": trip.needs_hotel,
+        "weather": True,
+        "activities": True,
+    }
+
+
+def search_again(old: TripRequest, new: TripRequest, results: list[dict[str, Any]], asked: list[str]) -> list[str]:
+    """The model may ask for a search, and code adds each one that the changed facts make necessary."""
+    done = {r["tool"] for r in results}
+    return [
+        agent
+        for agent, on in allowed(new).items()
+        if on
+        and (
+            agent in asked
+            or done.isdisjoint(TOOLS[agent])
+            or any(getattr(old, f) != getattr(new, f) for f in DEPENDS_ON[agent])
+            or (agent == "activities" and new.days > old.days)
+        )
+    ]
 
 
 def build_graph(
@@ -78,12 +131,11 @@ def build_graph(
     async def intake(state: State) -> State:
         emit("agent.started", "intake")
         m = meter(state)
-        trip = await brain.understand(state["request_text"], state.get("answers", []), now(), m)
+        # Text from the traveller is cleaned here too, because this service must not rely on its caller.
+        trip = await brain.understand(clean(state["request_text"]), clean(state.get("answers", [])), now(), m)
         missing = trip.missing(now()) if trip.on_topic else []
         if missing and len(state.get("answers", [])) >= MAX_QUESTIONS:
-            raise AgentError(
-                "I still could not work out the trip details. Start a new trip with the places, date and length."
-            )
+            raise AgentError(GAVE_UP)
         summary = "Some details are missing" if missing else (trip.place if trip.on_topic else "Not a trip request")
         emit("agent.finished", "intake", summary=summary)
         return {
@@ -91,6 +143,54 @@ def build_graph(
             "missing": missing,
             "refused": not trip.on_topic,
             "usage": m.usage(),
+        }
+
+    async def revise(state: State) -> State:
+        """Turn a change into an updated request, and keep every earlier result that still fits."""
+        emit("agent.started", "revise")
+        m, base, answers = meter(state), state["base"], clean(state.get("answers", []))
+        old, change = TripRequest(**base["trip"]), clean(state["change"])
+        shown = {"plan": base["draft"], "options": [brief(r) for r in base["results"]]}
+        wanted = await brain.revise(old, shown, change, answers, now(), m)
+        trip = wanted.trip
+        trip.on_topic = wanted.on_topic
+        said = " ".join([change, *(a["answer"] for a in answers)])
+        trip.changes = [*old.changes, said]
+        missing = trip.missing(now()) if trip.on_topic else []
+        if missing and len(answers) >= MAX_QUESTIONS:
+            raise AgentError(GAVE_UP)
+        update: State = {
+            "trip": trip.model_dump(),
+            "missing": missing,
+            "refused": not trip.on_topic,
+            "usage": m.usage(),
+        }
+        if missing or not trip.on_topic:
+            summary = "Some details are missing" if missing else "Not a change to this trip"
+            emit("agent.finished", "revise", summary=summary)
+            return update
+
+        moved = trip.destination_city != old.destination_city
+        agents = search_again(old, trip, base["results"], list(wanted.search_again))
+        on = allowed(trip)
+        # New flight and hotel results replace old ones, whose prices are out of date. New places add to the old ones.
+        dropped = [a for a in TOOLS if not on[a] or (a in agents and (a != "activities" or moved))]
+        tools_dropped = {t for a in dropped for t in TOOLS[a]}
+        about_dropped = tuple(start for a in {*dropped, *agents} for start in (f"{topic(a)}:", f"{LABELS[a]}:"))
+        emit(
+            "agent.finished",
+            "revise",
+            summary="Searching again: " + ", ".join(topic(a).lower() for a in agents) if agents else "No new searches",
+        )
+        return update | {
+            "agents": agents,
+            "results": [r for r in base["results"] if r["tool"] not in tools_dropped],
+            "notices": [n for n in base["notices"] if not n.startswith(about_dropped)],
+            # The old draft is the starting point unless the trip now goes somewhere else.
+            "draft": {} if moved else base["draft"],
+            "faults": [f"The traveller asked for this change: {said}"],
+            # Applying the change is not one of the rewrites that follow a check.
+            "rewrites": 0 if moved else -1,
         }
 
     # The pause has its own node because LangGraph runs the whole node again on resume.
@@ -105,17 +205,8 @@ def build_graph(
         m = meter(state)
         trip = TripRequest(**state["trip"])
         choice = await brain.choose(trip, m)
-        # The model proposes and code decides: no flight search without a starting city.
-        agents = [
-            name
-            for name, on in (
-                ("flights", choice.flights and trip.wants_flights and bool(trip.origin_city)),
-                ("stays", choice.stays and trip.needs_hotel),
-                ("weather", choice.weather),
-                ("activities", choice.activities),
-            )
-            if on
-        ]
+        # The model proposes and code decides.
+        agents = [name for name, on in allowed(trip).items() if on and getattr(choice, name)]
         emit("agent.finished", "supervisor", summary=", ".join(agents).capitalize() or "No specialists needed")
         return {"agents": agents, "usage": m.usage()}
 
@@ -131,7 +222,7 @@ def build_graph(
             async def search(tool: str, args: dict[str, Any]) -> dict[str, Any]:
                 full = args | fixed_args(tool, trip)
                 emit("tool.called", name, tool=tool)
-                res = await tools.call(tool, full)
+                res = screen(await tools.call(tool, full))
                 results.append(res)
                 return res
 
@@ -146,7 +237,7 @@ def build_graph(
             if not found:
                 reasons = [r["reason"] for r in results if r.get("reason")]
                 why = reasons[0] if reasons else "the search did not finish"
-                notices = [f"{LABELS[name].split(' ', 1)[1].capitalize()}: unavailable, because {why}."]
+                notices = [f"{topic(name)}: unavailable, because {why}."]
             elif failed:
                 notices = [f"{LABELS[name]}: the search stopped early, so options may be limited."]
             emit("agent.finished", name, ok=bool(found), summary=f"{found} results" if found else "Unavailable")
@@ -162,10 +253,9 @@ def build_graph(
         trip, results, m = TripRequest(**state["trip"]), state.get("results", []), meter(state)
         old, wrong = state.get("draft"), state.get("faults", [])
         draft = await brain.write(trip, results, Draft(**old) if old else None, wrong, m)
-        emit(
-            "agent.finished", "itinerary", summary="Improved after checks" if old else f"{len(draft.days)} days planned"
-        )
         rewrites = state.get("rewrites", 0) + (1 if old else 0)
+        summary = "Improved after checks" if rewrites > 0 else f"{len(draft.days)} days planned"
+        emit("agent.finished", "itinerary", summary=summary)
         return {"draft": draft.model_dump(), "rewrites": rewrites, "faults": [], "usage": m.usage()}
 
     async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -218,12 +308,22 @@ def build_graph(
             state["rates"],
             state["review"],
         )
+        if state.get("change"):
+            plan |= {"change": state["trip"]["changes"][-1], "differences": differences(state["base"]["plan"], plan)}
         return {"plan": plan}
+
+    def first(state: State) -> str:
+        return "revise" if state.get("change") else "intake"
 
     def after_intake(state: State) -> str:
         if state["refused"]:
             return END
         return "ask" if state["missing"] else "supervisor"
+
+    def after_revise(state: State) -> list[Send] | str:
+        if state["refused"]:
+            return END
+        return "ask" if state["missing"] else fan_out(state)
 
     def after_check(ready: str) -> Callable[[State], str]:
         return lambda state: "itinerary" if state["faults"] else ready
@@ -233,6 +333,7 @@ def build_graph(
 
     g = StateGraph(State)
     g.add_node("intake", intake)
+    g.add_node("revise", revise)
     g.add_node("ask", ask)
     g.add_node("supervisor", supervisor)
     g.add_node("flights", specialist("flights", brain.find_flights))
@@ -243,10 +344,12 @@ def build_graph(
     g.add_node("costs", costs)
     g.add_node("reviewer", reviewer)
     g.add_node("finish", finish)
-    g.add_edge(START, "intake")
+    g.add_conditional_edges(START, first, ["intake", "revise"])
     g.add_conditional_edges("intake", after_intake, ["ask", "supervisor", END])
-    g.add_edge("ask", "intake")
-    g.add_conditional_edges("supervisor", fan_out, ["flights", "stays", "weather", "activities", "itinerary"])
+    g.add_conditional_edges("ask", first, ["intake", "revise"])
+    work = ["flights", "stays", "weather", "activities", "itinerary"]
+    g.add_conditional_edges("supervisor", fan_out, work)
+    g.add_conditional_edges("revise", after_revise, ["ask", *work, END])
     for name in ("flights", "stays", "weather", "activities"):
         g.add_edge(name, "itinerary")
     g.add_edge("itinerary", "costs")

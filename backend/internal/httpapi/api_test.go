@@ -67,7 +67,7 @@ func start(t *testing.T, agent http.HandlerFunc) *app {
 	}
 	hub := runs.NewHub()
 	go hub.Listen(ctx, pool)
-	api := &httpapi.API{Store: st, Auth: &auth.Auth{Store: st}, Queue: runs.Queue{Client: jobs}, Hub: hub, DevLogin: true, RunsPerDay: 5, Done: ctx.Done()}
+	api := &httpapi.API{Store: st, Auth: &auth.Auth{Store: st}, Queue: runs.Queue{Client: jobs}, Hub: hub, DevLogin: true, Limits: store.Limits{Runs: 5, ModelCalls: 50, AllModelCalls: 1000}, Done: ctx.Done()}
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(func() {
 		srv.CloseClientConnections()

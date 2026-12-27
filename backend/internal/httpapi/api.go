@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/jokeropu/roamly-ai/backend/internal/auth"
+	"github.com/jokeropu/roamly-ai/backend/internal/guard"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
 )
@@ -27,19 +28,20 @@ const (
 	maxBody    = 16 << 10
 	maxRequest = 2000
 	maxAnswer  = 500
+	maxChange  = 1000
 )
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type API struct {
-	Store      *store.Store
-	Auth       *auth.Auth
-	Queue      runs.Queue
-	Hub        *runs.Hub
-	DevLogin   bool
-	RunsPerDay int
-	StaticDir  string
-	Done       <-chan struct{} // closed at shutdown, so open event streams end
+	Store     *store.Store
+	Auth      *auth.Auth
+	Queue     runs.Queue
+	Hub       *runs.Hub
+	DevLogin  bool
+	Limits    store.Limits
+	StaticDir string
+	Done      <-chan struct{} // closed at shutdown, so open event streams end
 }
 
 type apiError struct {
@@ -70,7 +72,9 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrBusy):
 		status, msg = http.StatusTooManyRequests, "Two trips are already being planned. Wait for one to finish."
 	case errors.Is(err, store.ErrLimit):
-		status, msg = http.StatusTooManyRequests, "You have reached today's planning limit."
+		status, msg = http.StatusTooManyRequests, "You have reached your planning limit. It frees up over the next 24 hours."
+	case errors.Is(err, store.ErrAppLimit):
+		status, msg = http.StatusTooManyRequests, "Roamly has reached its limit for all travellers today. Please try again later."
 	default:
 		slog.Error("request failed", "path", r.URL.Path, "request_id", middleware.GetReqID(r.Context()), "error", err)
 	}
@@ -94,7 +98,7 @@ func read(w http.ResponseWriter, r *http.Request, v any) error {
 }
 
 func text(s, what string, max int) (string, error) {
-	s = strings.TrimSpace(s)
+	s = guard.Clean(s)
 	if s == "" {
 		return "", bad(what + " cannot be empty.")
 	}
@@ -102,6 +106,15 @@ func text(s, what string, max int) (string, error) {
 		return "", bad(fmt.Sprintf("%s must be at most %d characters.", what, max))
 	}
 	return s, nil
+}
+
+// tripText reads text that will reach a language model.
+func tripText(s, what string, max int) (string, error) {
+	s, err := text(s, what, max)
+	if err == nil && guard.Private(s) {
+		return "", bad("Please leave out email addresses and card numbers. Roamly does not need them.")
+	}
+	return s, err
 }
 
 func id(r *http.Request) (string, error) {
@@ -158,6 +171,9 @@ func (a *API) Handler() http.Handler {
 			r.Method("GET", "/trips/{id}", handler(a.getTrip))
 			r.Method("DELETE", "/trips/{id}", handler(a.deleteTrip))
 			r.Method("POST", "/trips/{id}/messages", handler(a.answer))
+			r.Method("GET", "/plans/{id}", handler(a.getPlan))
+			r.Method("POST", "/plans/{id}/decision", handler(a.decide))
+			r.Method("GET", "/usage", handler(a.usage))
 			r.Method("POST", "/runs/{id}/cancel", handler(a.cancelRun))
 			r.Method("GET", "/runs/{id}/events", handler(a.events))
 		})
@@ -240,7 +256,7 @@ func (a *API) createTrip(w http.ResponseWriter, r *http.Request) error {
 	if err := read(w, r, &in); err != nil {
 		return err
 	}
-	req, err := text(in.Request, "Your request", maxRequest)
+	req, err := tripText(in.Request, "Your request", maxRequest)
 	if err != nil {
 		return err
 	}
@@ -248,7 +264,7 @@ func (a *API) createTrip(w http.ResponseWriter, r *http.Request) error {
 	if len(title) > 60 {
 		title = append(title[:59], '…')
 	}
-	trip, run, err := a.Store.CreateTrip(r.Context(), auth.UserFrom(r.Context()).ID, string(title), req, a.RunsPerDay, a.Queue.Enqueue("", ""))
+	trip, run, err := a.Store.CreateTrip(r.Context(), auth.UserFrom(r.Context()).ID, string(title), req, a.Limits, a.Queue.Enqueue("", ""))
 	if err != nil {
 		return err
 	}
@@ -293,7 +309,7 @@ func (a *API) answer(w http.ResponseWriter, r *http.Request) error {
 	if err := read(w, r, &in); err != nil {
 		return err
 	}
-	ans, err := text(in.Answer, "Your answer", maxAnswer)
+	ans, err := tripText(in.Answer, "Your answer", maxAnswer)
 	if err != nil {
 		return err
 	}
@@ -302,6 +318,64 @@ func (a *API) answer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	reply(w, http.StatusAccepted, map[string]string{"run_id": run})
+	return nil
+}
+
+func (a *API) getPlan(w http.ResponseWriter, r *http.Request) error {
+	pid, err := id(r)
+	if err != nil {
+		return err
+	}
+	p, err := a.Store.Plan(r.Context(), auth.UserFrom(r.Context()).ID, pid)
+	if err != nil {
+		return err
+	}
+	reply(w, 200, p)
+	return nil
+}
+
+// decide approves one exact plan version, or asks for a change to it.
+func (a *API) decide(w http.ResponseWriter, r *http.Request) error {
+	pid, err := id(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Action string `json:"action"`
+		Change string `json:"change"`
+	}
+	if err := read(w, r, &in); err != nil {
+		return err
+	}
+	user := auth.UserFrom(r.Context()).ID
+	switch in.Action {
+	case "approve":
+		if err := a.Store.Approve(r.Context(), user, pid); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	case "revise":
+		change, err := tripText(in.Change, "Your change", maxChange)
+		if err != nil {
+			return err
+		}
+		run, err := a.Store.Revise(r.Context(), user, pid, change, a.Limits, a.Queue.Enqueue("", ""))
+		if err != nil {
+			return err
+		}
+		reply(w, http.StatusAccepted, map[string]string{"run_id": run})
+		return nil
+	}
+	return bad("The action must be approve or revise.")
+}
+
+func (a *API) usage(w http.ResponseWriter, r *http.Request) error {
+	runs, calls, err := a.Store.Usage(r.Context(), auth.UserFrom(r.Context()).ID)
+	if err != nil {
+		return err
+	}
+	reply(w, 200, map[string]any{"plans": runs, "plans_limit": a.Limits.Runs, "limited": runs >= a.Limits.Runs || calls >= a.Limits.ModelCalls})
 	return nil
 }
 

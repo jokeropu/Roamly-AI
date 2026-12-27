@@ -67,7 +67,7 @@ func run() error {
 
 	api := &httpapi.API{
 		Store: st, Queue: runs.Queue{Client: jobs}, Hub: hub,
-		DevLogin: cfg.DevLogin, RunsPerDay: cfg.RunsPerDay, StaticDir: cfg.StaticDir, Done: ctx.Done(),
+		DevLogin: cfg.DevLogin, Limits: store.Limits{Runs: cfg.RunsPerDay, ModelCalls: cfg.ModelCallsPerUser, AllModelCalls: cfg.ModelCallsPerDay}, StaticDir: cfg.StaticDir, Done: ctx.Done(),
 		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
 			RedirectURL: cfg.PublicURL + "/api/auth/google/callback"},
 	}
