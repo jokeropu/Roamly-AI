@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from roamly_agents.brain import Meter, ModelBrain
@@ -29,8 +30,11 @@ def gemini():
             self.rfile.read(int(self.headers["content-length"]))
             part = answers.pop(0)
             body = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]}
+            status = part["error"]["code"] if "error" in part else 200
+            if status != 200:
+                body = part
             data = json.dumps(body).encode()
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(data)))
             self.end_headers()
@@ -47,7 +51,14 @@ def gemini():
         max_retries=1,
         base_url=f"http://127.0.0.1:{server.server_port}",
     )
-    yield ModelBrain(model), answers
+    waited: list[float] = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+
+    brain = ModelBrain(model, sleep=sleep)
+    brain.waited = waited
+    yield brain, answers
     server.shutdown()
     server.server_close()
 
@@ -89,3 +100,46 @@ async def test_typed_answers_are_accepted(gemini, ask, answer):
     answers.append({"text": json.dumps(answer)})
     await ask(brain, Meter(0, 9))
     assert not answers
+
+
+def limit(period: str, hint: str) -> dict:
+    quota = f"GenerateRequestsPer{period}PerProjectPerModel-FreeTier"
+    return {
+        "error": {
+            "code": 429,
+            "message": f"You exceeded your current quota. Please retry in {hint}.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": quota}]},
+            ],
+        }
+    }
+
+
+BUSY = {"error": {"code": 503, "message": "This model is currently experiencing high demand.", "status": "UNAVAILABLE"}}
+
+
+@pytest.mark.parametrize(("error", "seconds"), [(limit("Minute", "56.935728655s"), 57.9), (BUSY, 3)])
+async def test_a_short_limit_is_waited_out(gemini, error, seconds):
+    brain, answers = gemini
+    answers += [error, {"text": json.dumps({"problems": []})}]
+    m = Meter(0, 9)
+    assert await brain.review(TRIP, [], DRAFT, {}, m) == []
+    assert brain.waited == [pytest.approx(seconds, abs=0.1)] and m.calls == 2
+
+
+@pytest.mark.parametrize("hint", ["11h31m55.2s", "40s"])
+async def test_a_daily_limit_is_not_waited_for(gemini, hint):
+    brain, answers = gemini
+    answers.append(limit("Day", hint))
+    with pytest.raises(ModelRateLimitError):
+        await brain.review(TRIP, [], DRAFT, {}, Meter(0, 9))
+    assert not brain.waited
+
+
+async def test_a_limit_that_stays_is_reported(gemini):
+    brain, answers = gemini
+    answers += [limit("Minute", "20s")] * 2
+    with pytest.raises(ModelRateLimitError):
+        await brain.review(TRIP, [], DRAFT, {}, Meter(0, 9))
+    assert len(brain.waited) == 1 and not answers
