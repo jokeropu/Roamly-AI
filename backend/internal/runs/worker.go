@@ -177,7 +177,11 @@ func result(ev agentclient.Event) (*store.Result, error) {
 }
 
 // Queue inserts and cancels jobs inside a store transaction.
-type Queue struct{ Client *river.Client[pgx.Tx] }
+type Queue struct {
+	Client *river.Client[pgx.Tx]
+	// ForgetAfter lets a run that was just stopped finish writing before its saved work is deleted.
+	ForgetAfter time.Duration
+}
 
 func (q Queue) Enqueue(questionID, answer string) store.Enqueue {
 	return func(ctx context.Context, tx pgx.Tx, runID string) (int64, error) {
@@ -187,6 +191,16 @@ func (q Queue) Enqueue(questionID, answer string) store.Enqueue {
 		}
 		return res.Job.ID, nil
 	}
+}
+
+// Forget queues the deletion, so it still happens when the agent service is down at that moment.
+func (q Queue) Forget(ctx context.Context, tx pgx.Tx, runIDs []string) error {
+	for _, id := range runIDs {
+		if _, err := q.Client.InsertTx(ctx, tx, ForgetArgs{RunID: id}, &river.InsertOpts{ScheduledAt: time.Now().Add(q.ForgetAfter)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (q Queue) Cancel(ctx context.Context, tx pgx.Tx, jobID int64) error {

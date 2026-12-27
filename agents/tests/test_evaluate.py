@@ -31,6 +31,22 @@ async def test_a_usage_limit_stops_the_run(capsys):
     assert "were not run" in capsys.readouterr().out
 
 
+async def test_a_short_limit_is_waited_for(capsys):
+    waited = []
+
+    class Limited(SampleBrain):
+        async def choose(self, *a):
+            if len(waited) < 2:
+                raise ModelRateLimitError("Please retry in 30s.")
+            return await super().choose(*a)
+
+    async def sleep(seconds):
+        waited.append(seconds)
+
+    assert await evaluate(Limited(), FakeTools(), SIMPLE[:1], 20, 30, TODAY, sleep) == (1, 1)
+    assert waited == [31, 31]
+
+
 @pytest.fixture
 async def plan(harness):
     events = await harness().run(f"3 days in Tokyo from Dhaka starting {START}")
