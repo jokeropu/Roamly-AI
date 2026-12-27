@@ -1,5 +1,6 @@
 """The decisions that need judgement. A Brain makes them with a language model or, for trying the app, fixed rules."""
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -8,6 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, TypeVar
 
+from langchain_core.exceptions import ModelAPIError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import Runnable
@@ -26,6 +28,21 @@ Search = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 MAX_TOOL_CALLS = 5
 REST_SECONDS = 300
+BUSY_SECONDS = 3
+MAX_WAIT_SECONDS = 65
+
+
+def wait_for(e: Exception) -> float | None:
+    """Seconds after which the same model may answer, or None when waiting would not help."""
+    if isinstance(e, ModelRateLimitError):
+        # A free plan has limits per minute and per day. The provider says how long the short one lasts.
+        text = str(e)
+        hint = re.search(r"(?:retry|try again) in ([\d.]+)s", text)
+        if hint and "PerDay" not in text and float(hint[1]) < MAX_WAIT_SECONDS:
+            return float(hint[1]) + 1
+        return None
+    # A server that is overloaded or down for a moment.
+    return BUSY_SECONDS if isinstance(e, ModelAPIError) else None
 
 
 class AgentError(Exception):
@@ -96,27 +113,46 @@ CHANGES_RULE = (
 
 
 class ModelBrain:
-    def __init__(self, *models: BaseChatModel, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        *models: BaseChatModel,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self.models = models
-        self._clock = clock
+        self._clock, self._sleep = clock, sleep
         self._rest_until = [0.0] * len(models)
 
     async def _invoke(
         self, prepare: Callable[[BaseChatModel], Runnable[Any, Any]], messages: list[BaseMessage], m: Meter
     ) -> Any:
-        """Ask the main model, then the backup. A model that failed rests for five minutes if another can answer."""
+        """Ask the main model, then the backup. A model that failed rests for five minutes if another can answer.
+
+        When none answers but one should soon, wait for it once."""
         awake = [i for i in range(len(self.models)) if self._rest_until[i] <= self._clock()]
         order = awake or list(range(len(self.models)))
+        waits: list[tuple[float, int]] = []
         for n, i in enumerate(order):
             m.start()
             try:
                 return await prepare(self.models[i]).ainvoke(messages)
             except Exception as e:
                 self._rest_until[i] = self._clock() + REST_SECONDS
-                if n == len(order) - 1:
+                if (seconds := wait_for(e)) is not None:
+                    waits.append((seconds, i))
+                if n == len(order) - 1 and not waits:
                     raise
-                log.warning("model %d failed (%s), using the next one", i + 1, type(e).__name__)
-        raise RuntimeError("no model is configured")
+                log.warning("model %d failed (%s)", i + 1, type(e).__name__)
+        if not waits:
+            raise RuntimeError("no model is configured")
+        # No model answered, but one should soon. Wait for it once.
+        seconds, i = min(waits)
+        log.warning("waiting %.0f s for model %d", seconds, i + 1)
+        await self._sleep(seconds)
+        m.start()
+        answer = await prepare(self.models[i]).ainvoke(messages)
+        self._rest_until[i] = 0.0
+        return answer
 
     async def _ask(self, schema: type[T], system: str, content: str, m: Meter) -> T:
         messages: list[BaseMessage] = [SystemMessage(f"{system}\n{DATA_RULE}"), HumanMessage(content)]
@@ -270,8 +306,10 @@ class ModelBrain:
             "and places in the results and refer to them by ID. Do not name any other business, price or flight. "
             "For a gap, use a "
             "general item such as 'Dinner near the hotel' with an empty option_id. Leave time to travel between "
-            "places, suit the weather, and respect the traveller's needs. Fit the first day around the outbound "
-            "flight. The return flight time is not known, so keep the last day light. If a result is unavailable, do "
+            "places, and respect the traveller's needs. When rain is likely (60% or more), use museums and other "
+            "indoor places that day and keep outdoor sights for a drier day, as far as the results allow. "
+            "Fit the first day around the outbound flight. "
+            "The return flight time is not known, so keep the last day light. If a result is unavailable, do "
             "not fill in the missing facts yourself. Write no links, prices or contact details, because the app adds "
             "those from its sources. When there is a previous draft, change only what the problems call for. "
             f"{CHANGES_RULE}",
@@ -301,7 +339,8 @@ class ModelBrain:
             "You check a travel plan before the traveller sees it. Report only problems that matter and that the "
             "writer "
             "can fix: something the traveller asked for is missing or ignored, a need such as diet or access is not "
-            "respected, a day is unrealistic, plans clash with the flight times, the same place is repeated, or the "
+            "respected, a day is unrealistic, plans clash with the flight times, the same place is repeated, "
+            "outdoor sights fill a day when rain is likely although indoor places are listed, or the "
             "summary says something the options do not support. Dates, sums and IDs are already checked by code. "
             "Do not "
             "report matters of taste, missing data or the lack of a booking. Report nothing if the plan is good. "
