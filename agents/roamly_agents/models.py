@@ -5,8 +5,10 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 MAX_DAYS = 14
+Agent = Literal["flights", "stays", "weather", "activities"]
 Category = Literal["sights", "museums", "food", "nature", "shopping", "entertainment"]
 
 
@@ -31,6 +33,8 @@ class TripRequest(BaseModel):
         default_factory=list,
         description="Short sentences on anything assumed, such as a city chosen for a country",
     )
+    # Filled in by code, so it is left out of the format that models are given.
+    changes: SkipJsonSchema[list[str]] = Field(default_factory=list)
 
     @field_validator("currency")
     @classmethod
@@ -84,6 +88,16 @@ class AgentChoice(BaseModel):
     weather: bool
     activities: bool
     reason: str = Field(description="One short sentence")
+
+
+class Revision(BaseModel):
+    """What the traveller wants changed in a plan they have seen."""
+
+    on_topic: bool = Field(description="True only for a change to this trip that is legal and safe")
+    trip: TripRequest = Field(description="The whole request after the change. Copy every field that stays the same")
+    search_again: list[Agent] = Field(
+        default_factory=list, description="Specialists whose current options cannot satisfy the change"
+    )
 
 
 class Item(BaseModel):

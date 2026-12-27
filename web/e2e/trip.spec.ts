@@ -55,3 +55,45 @@ test("another person cannot open the trip", async ({ page, browser }) => {
   await other.goto(page.url());
   await expect(other.getByRole("alert")).toHaveText("Not found.");
 });
+
+test("a plan is changed twice, an earlier version is opened, and one is approved", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("Where to next?").fill(`3 days in Tokyo from Dhaka starting ${date(30)}`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.locator(".day")).toHaveCount(3);
+
+  await page.getByLabel("Or ask for a change").fill("Make it 4 days");
+  await page.getByRole("button", { name: "Change the plan" }).click();
+  await expect(page.locator(".day")).toHaveCount(4);
+  await expect(page.getByText("Days: 3 to 4")).toBeVisible();
+  const items = await page.locator(".day li").count();
+
+  await page.getByRole("button", { name: "A slower pace" }).click();
+  await page.getByRole("button", { name: "Change the plan" }).click();
+  await expect(page.getByLabel("Version")).toContainText("3: A slower pace");
+  expect(await page.locator(".day li").count()).toBeLessThan(items);
+
+  await page.getByLabel("Version").selectOption({ label: "2: Make it 4 days" });
+  await expect(page.locator(".day li")).toHaveCount(items);
+  await page.getByRole("button", { name: "Approve this plan" }).click();
+  await expect(page.getByLabel("Version")).toContainText("2 (approved)");
+  await page.reload();
+  await expect(page.getByText("You approved this version")).toBeVisible();
+  await expect(page.locator(".day li")).toHaveCount(items);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "All trips" }).click();
+  await expect(page.getByRole("link", { name: /4 days in Tokyo.*Approved/ })).toBeVisible();
+  await expect(page.getByText("3 of 20 plans and changes used")).toBeVisible();
+});
+
+test("a change that is not about the trip leaves the plan alone", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("Where to next?").fill(`2 days in Rome from Dhaka starting ${date(30)}`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.locator(".day")).toHaveCount(2);
+  await page.getByLabel("Or ask for a change").fill("Write my homework");
+  await page.getByRole("button", { name: "Change the plan" }).click();
+  await expect(page.getByRole("alert")).toContainText("was not made");
+  await expect(page.locator(".day")).toHaveCount(2);
+  await expect(page.getByLabel("Or ask for a change")).toBeVisible();
+});

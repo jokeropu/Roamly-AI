@@ -25,6 +25,9 @@ Open http://localhost:8080, enter any email and try:
 
 > 3 days in Tokyo from Dhaka starting 2027-04-10
 
+When the plan is ready, ask for a change such as "make it 4 days" or approve it. Every version is kept, and you can
+go back to an earlier one. Approving books nothing.
+
 The default mode uses **invented sample data and fixed rules instead of a language model**. Plans made this way
 carry a warning.
 
@@ -43,6 +46,9 @@ Edit `.env`, then run `docker compose up --build` again.
 | `NUITEE_API_KEY` | Hotels, in live mode. Sandbox keys return test hotels, and the plan says so |
 | `FALLBACK_PROVIDER` | A backup model, `google` or `groq`, for when the main one fails. It needs that provider's key too |
 
+`RUNS_PER_USER_PER_DAY`, `MODEL_CALLS_PER_USER_PER_DAY` and `MODEL_CALLS_PER_DAY` limit use over 24 hours. The last
+one covers all users together, so set it to suit your model key's allowance.
+
 Google may use free-tier content to improve its products, so do not enter personal details with a free key.
 
 For production, set `APP_ENV=production`, `DEV_LOGIN=false`, an `https` `PUBLIC_URL` and the Google sign-in keys.
@@ -54,7 +60,7 @@ The sign-in return address to register with Google is `<PUBLIC_URL>/api/auth/goo
 | --- | --- |
 | `backend/cmd/api` | Browser API, sign-in, job queue, live events, and the built web app |
 | `backend/cmd/tools` | Private MCP server that holds the travel keys, cache and quotas |
-| `agents` | LangGraph workflow: intake, supervisor, four specialists, itinerary, cost checks, reviewer |
+| `agents` | LangGraph workflow: intake, supervisor, four specialists, itinerary, cost checks, reviewer, and changes to a plan |
 | `web` | React app |
 | `db` | First-time database setup |
 
@@ -67,6 +73,23 @@ The sign-in return address to register with Google is `<PUBLIC_URL>/api/auth/goo
 Models choose searches, write the itinerary and review it. Plain code supplies dates and traveller numbers, checks
 every reference, copies prices and names from the search results, and does all the arithmetic. A plan with problems
 goes back to the writer at most twice. Anything still open is shown to the traveller.
+
+### Changes and approval
+
+A change starts a new run from the saved results of the version it changes. Only the specialists it affects search
+again, and code compares the two plans to list what is different. The earlier version is never altered, so a change
+that fails or is stopped leaves the traveller where they were. A decision names one exact version.
+
+### Safety checks
+
+- Invisible characters are removed from what people type and from search results.
+- Messages with an email address or a payment card number are turned away before they are saved.
+- Requests that are not about planning a trip are refused.
+- Web pages that try to give orders to a model are dropped.
+- Links, contact details and prices that a model writes itself are sent back, and removed if they remain.
+- Each run and each user has a limit on model calls. Failed runs count too.
+
+These checks lower the risk of prompt attacks but cannot rule them out. Nothing in Roamly can pay or book.
 
 ## Develop
 

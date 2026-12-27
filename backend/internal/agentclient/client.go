@@ -25,8 +25,15 @@ type Resume struct {
 	Answer     string `json:"answer"`
 }
 
+// Revise asks for a change to the plan that an earlier run made.
+type Revise struct {
+	BaseRunID string `json:"base_run_id"`
+	Change    string `json:"change"`
+}
+
 type Request struct {
 	RequestText string  `json:"request_text"`
+	Revise      *Revise `json:"revise,omitempty"`
 	Resume      *Resume `json:"resume,omitempty"`
 }
 
