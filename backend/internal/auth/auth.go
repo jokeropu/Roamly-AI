@@ -41,7 +41,8 @@ func UserFrom(ctx context.Context) store.User { return ctx.Value(ctxKey{}).(stor
 
 func (a *Auth) GoogleEnabled() bool { return a.ClientID != "" && a.ClientSecret != "" }
 
-func token() string {
+// Token returns 256 random bits, safe to use in a link.
+func Token() string {
 	b := make([]byte, 32)
 	rand.Read(b) // never fails on supported platforms
 	return base64.RawURLEncoding.EncodeToString(b)
@@ -70,7 +71,7 @@ func (a *Auth) SignIn(w http.ResponseWriter, r *http.Request, subject, email, na
 	if err != nil {
 		return err
 	}
-	t := token()
+	t := Token()
 	if err := a.Store.CreateSession(r.Context(), hash(t), u.ID, sessionTTL); err != nil {
 		return err
 	}
@@ -123,7 +124,7 @@ func (a *Auth) StartGoogle(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	state, nonce, verifier := token(), token(), oauth2.GenerateVerifier()
+	state, nonce, verifier := Token(), Token(), oauth2.GenerateVerifier()
 	a.set(w, flowCookie, state+"."+nonce+"."+verifier, 10*time.Minute)
 	http.Redirect(w, r, cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 	return nil

@@ -44,7 +44,7 @@ Edit `.env`, then run `docker compose up --build` again.
 | `GEOAPIFY_API_KEY` | Real places, in live mode |
 | `TAVILY_API_KEY` | Web advice, in live mode |
 | `NUITEE_API_KEY` | Hotels, in live mode. Sandbox keys return test hotels, and the plan says so |
-| `FALLBACK_PROVIDER` | A backup model, `google` or `groq`, for when the main one fails. It needs that provider's key too |
+| `FALLBACK_PROVIDER` | The backup for when the main model is busy. With Gemini it is a lighter Gemini model on the same key, unless you set `groq` (with its key) or `none`. The free plan allowed only 20 requests a day for the main Gemini model in December 2026, which is two or three trips, so keep a backup |
 
 `RUNS_PER_USER_PER_DAY`, `MODEL_CALLS_PER_USER_PER_DAY` and `MODEL_CALLS_PER_DAY` limit use over 24 hours. The last
 one covers all users together, so set it to suit your model key's allowance.
@@ -79,6 +79,19 @@ goes back to the writer at most twice. Anything still open is shown to the trave
 A change starts a new run from the saved results of the version it changes. Only the specialists it affects search
 again, and code compares the two plans to list what is different. The earlier version is never altered, so a change
 that fails or is stopped leaves the traveller where they were. A decision names one exact version.
+
+### Preferences, sharing and export
+
+Saved preferences fill gaps in a new request, and the plan says when they were used. The request itself wins.
+
+A share link shows one version, chosen by its owner, to anyone who has the link. It leaves out the request, budget,
+needs, changes and reviewer notes. Stopping it ends the link for good.
+
+The calendar file uses the local time of each place. For a PDF, use "Print or save as PDF" and choose PDF as the
+printer. The map appears when a plan has places with known positions, which needs `GEOAPIFY_API_KEY` in live mode.
+Map images come from OpenStreetMap, whose servers then see the visitor's address and the area shown. Its
+[policy](https://operations.osmfoundation.org/policies/tiles/) allows light use only, so set `MAP_TILE_URL` to a paid
+provider for a busy site, or to `off`.
 
 ### Safety checks
 

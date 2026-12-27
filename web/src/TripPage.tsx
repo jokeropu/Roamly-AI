@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, message, type PlanVersion, type Question, type RunEvent, type TripDetail } from "./api";
 import { Decide, Versions } from "./Review";
 import { PlanView } from "./PlanView";
+import { Take } from "./Take";
 
 export function TripPage() {
   const { id = "" } = useParams();
@@ -45,7 +46,7 @@ function TripView({ id }: { id: string }) {
     planId === detail.plan?.id ? setOlder(undefined) : act(api.plan(planId).then(setOlder), () => setError(""));
   return (
     <main className={plan ? "wide" : "narrow"}>
-      <p><Link to="/">All trips</Link></p>
+      <p className="no-print"><Link to="/">All trips</Link></p>
       <h1>{trip.title}</h1>
       {plan && <Versions trip={trip} versions={versions} shown={plan} onShow={show} />}
       {(!plan || busy) && <blockquote>{run?.change ?? trip.request_text}</blockquote>}
@@ -62,6 +63,7 @@ function TripView({ id }: { id: string }) {
         <p className="quiet">{run.change ? "You stopped the last change, so the plan is as it was." : "You stopped this plan."}</p>
       )}
       {plan && <PlanView plan={plan.plan} />}
+      {plan && <Take key={`take-${plan.id}`} trip={trip} plan={plan} share={detail.share} changed={load} />}
       {plan && !busy && <Decide key={plan.id} trip={trip} plan={plan} done={load} />}
       {!working && (
         <button

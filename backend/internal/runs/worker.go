@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxAttempts = 3
+	maxAttempts = 4
 	jobTimeout  = 5 * time.Minute
 )
 
@@ -33,12 +33,14 @@ type Worker struct {
 	river.WorkerDefaults[Args]
 	Store  *store.Store
 	Agents *agentclient.Client
+	// RetryAfter is the wait before the second attempt. Later waits are 4 and 9 times as long.
+	RetryAfter time.Duration
 }
 
 func (w *Worker) Timeout(*river.Job[Args]) time.Duration { return jobTimeout }
 
 func (w *Worker) NextRetry(job *river.Job[Args]) time.Time {
-	return time.Now().Add(time.Duration(job.Attempt*job.Attempt) * 3 * time.Second)
+	return time.Now().Add(time.Duration(job.Attempt*job.Attempt) * w.RetryAfter)
 }
 
 // permanent is an agent failure that a retry cannot fix.
@@ -59,7 +61,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	if in.Status != "running" {
 		return nil // cancelled, or finished by an earlier attempt
 	}
-	req := agentclient.Request{RequestText: in.RequestText}
+	req := agentclient.Request{RequestText: in.RequestText, Preferences: wishes(in.Preferences)}
 	if in.BaseRunID != nil && in.Change != nil {
 		req.Revise = &agentclient.Revise{BaseRunID: *in.BaseRunID, Change: *in.Change}
 	}
@@ -67,9 +69,19 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		req.Resume = &agentclient.Resume{QuestionID: job.Args.QuestionID, Answer: job.Args.Answer}
 	}
 	finished := false
+	msg := "Planning could not be completed. Please try again in a few minutes."
 	err = w.Agents.Execute(ctx, id, req, func(ev agentclient.Event) error {
 		if ev.Type == "run.usage" {
 			return w.Store.SaveUsage(ctx, id, ev.Data)
+		}
+		if ev.Type == "run.problem" { // why this attempt is about to fail, in words for the traveller
+			var d struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(ev.Data, &d) == nil && d.Message != "" {
+				msg = d.Message
+			}
+			return nil
 		}
 		res, err := result(ev)
 		if err != nil {
@@ -103,7 +115,6 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		return err
 	}
 	log.Error("run failed", "error", err)
-	msg := "Planning could not be completed. Please try again in a few minutes."
 	if isPerm {
 		msg = perm.message
 	}
@@ -112,6 +123,21 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		return errors.Join(err, ferr)
 	}
 	return river.JobCancel(err)
+}
+
+// wishes puts saved preferences into words, or returns nil when there are none.
+func wishes(p store.Preferences) *agentclient.Preferences {
+	if p == (store.Preferences{}) {
+		return nil
+	}
+	out := &agentclient.Preferences{HomeCity: p.HomeCity, Needs: []string{}}
+	spending := map[string]string{"low": "low-cost", "medium": "mid-range", "high": "high-end"}[p.BudgetStyle]
+	for _, f := range [][2]string{{"Diet", p.Diet}, {"Pace", p.Pace}, {"Spending", spending}, {"Other needs", p.Needs}} {
+		if f[1] != "" {
+			out.Needs = append(out.Needs, f[0]+": "+f[1])
+		}
+	}
+	return out
 }
 
 // result maps a closing agent event to saved state, or returns nil for a progress event.

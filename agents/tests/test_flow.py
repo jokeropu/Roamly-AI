@@ -252,6 +252,6 @@ async def test_backup_model_answers_and_the_failed_one_rests():
     await brain.find_flights(trip, search, m)
     await brain.find_flights(trip, search, m)
     assert asked == ["main", "backup", "backup"] and m.calls == 3
-    now[0] += 61
+    now[0] += 301
     await brain.find_flights(trip, search, m)
     assert asked[3:] == ["main", "backup"]

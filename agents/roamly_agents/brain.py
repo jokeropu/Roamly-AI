@@ -6,7 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -25,7 +25,7 @@ T = TypeVar("T", bound=BaseModel)
 Search = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 MAX_TOOL_CALLS = 5
-REST_SECONDS = 60
+REST_SECONDS = 300
 
 
 class AgentError(Exception):
@@ -104,7 +104,7 @@ class ModelBrain:
     async def _invoke(
         self, prepare: Callable[[BaseChatModel], Runnable[Any, Any]], messages: list[BaseMessage], m: Meter
     ) -> Any:
-        """Ask the main model, then the backup. A model that failed is skipped for a minute if another can answer."""
+        """Ask the main model, then the backup. A model that failed rests for five minutes if another can answer."""
         awake = [i for i in range(len(self.models)) if self._rest_until[i] <= self._clock()]
         order = awake or list(range(len(self.models)))
         for n, i in enumerate(order):
@@ -214,8 +214,8 @@ class ModelBrain:
         )
 
     async def find_stays(self, trip: TripRequest, search: Search, m: Meter) -> None:
-        async def search_hotels(min_stars: Literal[0, 3, 4, 5]) -> str:
-            """Search hotels in the destination. min_stars 0 means any hotel."""
+        async def search_hotels(min_stars: int) -> str:
+            """Search hotels in the destination. min_stars is 0 for any hotel, or 3, 4 or 5."""
             return json.dumps(brief(await search("search_hotels", {"min_stars": min_stars})), ensure_ascii=False)
 
         await self._use_tools(
@@ -401,7 +401,7 @@ class SampleBrain:
             [p for p in places if p["category"] != "food"],
             [p for p in places if p["category"] == "food"],
         )
-        slower = any(re.search(r"\b(slow\w*|relax\w*|less walking)\b", c, re.I) for c in trip.changes)
+        slower = any(re.search(r"\b(slow\w*|relax\w*|less walking)\b", c, re.I) for c in [*trip.changes, *trip.needs])
         better = any(re.search(r"\b(better|nicer)\s+hotel\b", c, re.I) for c in trip.changes)
         days = []
         for i, date in enumerate(trip.dates()):
@@ -437,20 +437,23 @@ class SampleBrain:
         return []
 
 
-def make_model(provider: str, name: str, s: Settings) -> BaseChatModel:
+def make_model(provider: str, name: str, s: Settings, has_backup: bool = False) -> BaseChatModel:
+    # A busy model is not worth waiting for when another one can answer.
+    tries, seconds = (1, 45) if has_backup else (2, 60)
     if provider == "google":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        return ChatGoogleGenerativeAI(model=name, google_api_key=s.google_api_key, max_retries=2, timeout=60)
+        return ChatGoogleGenerativeAI(model=name, google_api_key=s.google_api_key, max_retries=tries, timeout=seconds)
     from langchain_groq import ChatGroq
 
-    return ChatGroq(model=name, api_key=s.groq_api_key, max_retries=2, timeout=60)  # type: ignore[arg-type,call-arg]
+    return ChatGroq(model=name, api_key=s.groq_api_key, max_retries=tries, timeout=seconds)  # type: ignore[arg-type,call-arg]
 
 
 def make_brain(s: Settings) -> Brain:
     if s.model_provider == "sample":
         return SampleBrain()
-    models = [make_model(s.model_provider, s.model_name, s)]
-    if s.fallback_provider:
+    backup = s.fallback_provider in ("google", "groq")
+    models = [make_model(s.model_provider, s.model_name, s, backup)]
+    if backup:
         models.append(make_model(s.fallback_provider, s.fallback_model_name, s))
     return ModelBrain(*models)

@@ -64,6 +64,7 @@ def add_usage(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
 class State(TypedDict, total=False):
     request_text: str
     answers: Annotated[list[dict[str, str]], operator.add]
+    preferences: dict[str, Any]
     trip: dict[str, Any]
     missing: list[str]
     refused: bool
@@ -88,6 +89,18 @@ def emit(kind: str, agent: str, **data: Any) -> None:
 
 def topic(agent: str) -> str:
     return LABELS[agent].split(" ", 1)[1].capitalize()
+
+
+def apply_preferences(trip: TripRequest, saved: dict[str, Any]) -> None:
+    """Fill gaps from the traveller's saved preferences, and tell them so."""
+    if not trip.on_topic or not saved:
+        return
+    if trip.wants_flights and not trip.origin_city and saved["home_city"]:
+        trip.origin_city = saved["home_city"]
+        trip.assumptions.append(f"You leave from {saved['home_city']}, your saved home city.")
+    if saved["needs"]:
+        trip.needs += [f"{need} (saved earlier, so this request wins if it says otherwise)" for need in saved["needs"]]
+        trip.assumptions.append("Your saved preferences were used. " + ". ".join(saved["needs"]) + ".")
 
 
 def allowed(trip: TripRequest) -> dict[str, bool]:
@@ -133,6 +146,7 @@ def build_graph(
         m = meter(state)
         # Text from the traveller is cleaned here too, because this service must not rely on its caller.
         trip = await brain.understand(clean(state["request_text"]), clean(state.get("answers", [])), now(), m)
+        apply_preferences(trip, clean(state.get("preferences", {})))
         missing = trip.missing(now()) if trip.on_topic else []
         if missing and len(state.get("answers", [])) >= MAX_QUESTIONS:
             raise AgentError(GAVE_UP)
