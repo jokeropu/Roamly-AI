@@ -6,7 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -214,8 +214,8 @@ class ModelBrain:
         )
 
     async def find_stays(self, trip: TripRequest, search: Search, m: Meter) -> None:
-        async def search_hotels(min_stars: Literal[0, 3, 4, 5]) -> str:
-            """Search hotels in the destination. min_stars 0 means any hotel."""
+        async def search_hotels(min_stars: int) -> str:
+            """Search hotels in the destination. min_stars is 0 for any hotel, or 3, 4 or 5."""
             return json.dumps(brief(await search("search_hotels", {"min_stars": min_stars})), ensure_ascii=False)
 
         await self._use_tools(
