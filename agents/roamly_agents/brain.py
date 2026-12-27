@@ -308,6 +308,8 @@ class ModelBrain:
             "general item such as 'Dinner near the hotel' with an empty option_id. Leave time to travel between "
             "places, and respect the traveller's needs. When rain is likely (60% or more), use museums and other "
             "indoor places that day and keep outdoor sights for a drier day, as far as the results allow. "
+            "Say that a place is indoors only if it is a museum or its name makes that certain. When the "
+            "traveller asks for a slower pace, plan fewer stops a day than before. "
             "Fit the first day around the outbound flight. "
             "The return flight time is not known, so keep the last day light. If a result is unavailable, do "
             "not fill in the missing facts yourself. Write no links, prices or contact details, because the app adds "
