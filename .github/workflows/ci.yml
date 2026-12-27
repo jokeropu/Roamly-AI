@@ -73,5 +73,7 @@ jobs:
       - run: curl --fail --silent --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8080/readyz
       - run: npm run test:e2e
         working-directory: web
+      - name: Score the test requests in sample mode
+        run: docker compose exec -T agents /app/.venv/bin/python -m roamly_agents.evaluate
       - if: failure()
         run: docker compose logs --no-color
