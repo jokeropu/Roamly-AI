@@ -44,7 +44,7 @@ Edit `.env`, then run `docker compose up --build` again.
 | `GEOAPIFY_API_KEY` | Real places, in live mode |
 | `TAVILY_API_KEY` | Web advice, in live mode |
 | `NUITEE_API_KEY` | Hotels, in live mode. Sandbox keys return test hotels, and the plan says so |
-| `FALLBACK_PROVIDER` | The backup for when the main model is busy. With Gemini it is a lighter Gemini model on the same key, unless you set `groq` (with its key) or `none` |
+| `FALLBACK_PROVIDER` | The backup for when the main model is busy. With Gemini it is a lighter Gemini model on the same key, unless you set `groq` (with its key) or `none`. The free plan allowed only 20 requests a day for the main Gemini model in December 2026, which is two or three trips, so keep a backup |
 
 `RUNS_PER_USER_PER_DAY`, `MODEL_CALLS_PER_USER_PER_DAY` and `MODEL_CALLS_PER_DAY` limit use over 24 hours. The last
 one covers all users together, so set it to suit your model key's allowance.
