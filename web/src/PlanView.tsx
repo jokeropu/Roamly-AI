@@ -112,6 +112,14 @@ export function PlanView({ plan }: { plan: Plan }) {
         <p className="banner" role="note">This plan uses sample data. Do not book from it.</p>
       )}
       <p className="lead">{plan.summary}</p>
+      {plan.differences && (
+        <section>
+          <h2>What changed</h2>
+          {plan.differences.length > 0
+            ? <ul>{plan.differences.map((d) => <li key={d}>{d}</li>)}</ul>
+            : <p className="warn">Nothing in the plan changed. Try asking in another way.</p>}
+        </section>
+      )}
       {plan.notices.length > 0 && <ul className="notices">{plan.notices.map((n) => <li key={n}>{n}</li>)}</ul>}
 
       {plan.review && !plan.review.done && <p className="warn">The reviewer agent could not finish, so check this plan with extra care.</p>}

@@ -60,11 +60,17 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		return nil // cancelled, or finished by an earlier attempt
 	}
 	req := agentclient.Request{RequestText: in.RequestText}
+	if in.BaseRunID != nil && in.Change != nil {
+		req.Revise = &agentclient.Revise{BaseRunID: *in.BaseRunID, Change: *in.Change}
+	}
 	if job.Args.QuestionID != "" {
 		req.Resume = &agentclient.Resume{QuestionID: job.Args.QuestionID, Answer: job.Args.Answer}
 	}
 	finished := false
 	err = w.Agents.Execute(ctx, id, req, func(ev agentclient.Event) error {
+		if ev.Type == "run.usage" {
+			return w.Store.SaveUsage(ctx, id, ev.Data)
+		}
 		res, err := result(ev)
 		if err != nil {
 			return err

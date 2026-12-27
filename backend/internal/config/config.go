@@ -22,6 +22,8 @@ type API struct {
 	StaticDir          string
 	Workers            int
 	RunsPerDay         int
+	ModelCallsPerUser  int
+	ModelCallsPerDay   int
 }
 
 type Tools struct {
@@ -74,10 +76,12 @@ func LoadAPI() (API, error) {
 		Production:         get("APP_ENV", "production") == "production",
 		StaticDir:          get("STATIC_DIR", ""),
 	}
-	var err1, err2 error
+	var err1, err2, err3, err4 error
 	c.Workers, err1 = num("RUN_WORKERS", 4)
 	c.RunsPerDay, err2 = num("RUNS_PER_USER_PER_DAY", 20)
-	errs := []error{err1, err2}
+	c.ModelCallsPerUser, err3 = num("MODEL_CALLS_PER_USER_PER_DAY", 250)
+	c.ModelCallsPerDay, err4 = num("MODEL_CALLS_PER_DAY", 1000)
+	errs := []error{err1, err2, err3, err4}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
