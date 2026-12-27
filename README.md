@@ -104,6 +104,16 @@ provider for a busy site, or to `off`.
 
 These checks lower the risk of prompt attacks but cannot rule them out. Nothing in Roamly can pay or book.
 
+## Score the plans
+
+Roamly comes with 30 test requests, such as a missing date, a wheelchair user, or a request in Bangla. This plans each one and checks the result in code:
+
+```sh
+docker compose exec agents /app/.venv/bin/python -m roamly_agents.evaluate --limit 5
+```
+
+It uses your model and travel data settings, so it counts towards your daily limits. All 30 can take about 250 model calls. Add `--only wheelchair` to run one, or drop `--limit` to run them all. In sample mode it runs the 16 requests that need no model, and CI does this on every change.
+
 ## Develop
 
 ```sh

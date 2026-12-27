@@ -1,3 +1,4 @@
+from roamly_agents.brain import SampleBrain
 from roamly_agents.models import Day, Draft, Item, TripRequest
 from roamly_agents.planning import problems, repair
 
@@ -44,3 +45,13 @@ def test_problems_are_found_and_repaired():
 def test_overnight_flight_blocks_the_rest_of_the_day():
     d = Draft(summary="", days=days(item("22:00", "06:00", kind="flight"), item("22:30", "23:00")))
     assert any("overlaps" in p for p in problems(d, TRIP, []))
+
+
+async def test_museums_are_always_looked_up(harness):
+    class OnlyFood(SampleBrain):
+        async def find_activities(self, trip, search, m):
+            await search("search_places", {"category": "food"})
+
+    h = harness(brain=OnlyFood())
+    await h.run()
+    assert [a["category"] for t, a in h.tools.calls if t == "search_places"] == ["food", "museums"]
