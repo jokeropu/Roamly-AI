@@ -1,0 +1,102 @@
+export type User = { id: string; email: string; name: string };
+export type TripStatus = "planning" | "needs_input" | "draft" | "refused" | "failed" | "cancelled";
+export type Trip = { id: string; title: string; request_text: string; status: TripStatus; created_at: string };
+export type Question = { id: string; text: string; missing: string[] };
+export type Run = {
+  id: string;
+  status: "queued" | "running" | "waiting" | "succeeded" | "refused" | "failed" | "cancelled";
+  question: Question | null;
+  error: string | null;
+};
+export type Flight = {
+  id: string;
+  airline: string;
+  numbers: string;
+  from: string;
+  to: string;
+  depart_at: string;
+  arrive_at: string;
+  minutes: number;
+  stops: number;
+  price: number;
+  currency: string;
+  round_trip: boolean;
+  price_covers: string;
+  source: string;
+  source_url: string;
+  checked_at: string;
+};
+export type Weather = {
+  kind: "forecast" | "last_year";
+  min_c: number;
+  max_c: number;
+  rain_chance?: number;
+  rain_mm?: number;
+};
+export type PlanItem = {
+  start: string;
+  end: string;
+  title: string;
+  kind: string;
+  note: string;
+  checked: boolean;
+  place: { name: string; address: string } | null;
+};
+export type Plan = {
+  title: string;
+  summary: string;
+  flight: Flight | null;
+  other_flights: Flight[];
+  days: { date: string; title: string; items: PlanItem[]; weather: Weather | null }[];
+  tips: { text: string; page: { title: string; url: string } | null }[];
+  sources: { name: string; url: string; checked_at: string }[];
+  notices: string[];
+  sample: boolean;
+};
+export type TripDetail = { trip: Trip; run: Run | null; plan: { version: number; plan: Plan; created_at: string } | null };
+export type RunEvent = {
+  seq: number;
+  type: string;
+  data: { agent?: string; label?: string; summary?: string; ok?: boolean };
+};
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "Roamly could not be reached. Check your connection and try again.");
+  }
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.");
+  return data as T;
+}
+
+export const api = {
+  me: () => call<User>("GET", "/me"),
+  loginOptions: () => call<{ google: boolean; dev: boolean }>("GET", "/auth/options"),
+  devLogin: (email: string) => call<null>("POST", "/auth/dev", { email }),
+  logout: () => call<null>("POST", "/auth/logout"),
+  trips: () => call<{ trips: Trip[] }>("GET", "/trips").then((r) => r.trips),
+  createTrip: (request: string) => call<{ trip_id: string }>("POST", "/trips", { request }),
+  trip: (id: string) => call<TripDetail>("GET", `/trips/${id}`),
+  deleteTrip: (id: string) => call<null>("DELETE", `/trips/${id}`),
+  answer: (id: string, question_id: string, answer: string) =>
+    call<{ run_id: string }>("POST", `/trips/${id}/messages`, { question_id, answer }),
+  cancel: (runId: string) => call<null>("POST", `/runs/${runId}/cancel`),
+};
+
+export const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");

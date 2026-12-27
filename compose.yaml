@@ -1,0 +1,67 @@
+name: roamly
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: roamly
+      POSTGRES_DB: roamly
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup.sh first}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?run scripts/setup.sh first}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "roamly"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  tools:
+    build: { context: ., dockerfile: backend/Dockerfile, target: tools }
+    environment:
+      DATABASE_URL: postgres://roamly:${POSTGRES_PASSWORD}@db:5432/roamly
+      TOOLS_TOKEN: ${TOOLS_TOKEN:?run scripts/setup.sh first}
+      TRAVEL_DATA_MODE: ${TRAVEL_DATA_MODE:-sample}
+      SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
+      GEOAPIFY_API_KEY: ${GEOAPIFY_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  agents:
+    build: { context: agents }
+    environment:
+      AGENT_DATABASE_URL: postgres://roamly_agent:${AGENT_DB_PASSWORD}@db:5432/roamly
+      AGENT_TOKEN: ${AGENT_TOKEN:?run scripts/setup.sh first}
+      TOOLS_URL: http://tools:8090/mcp
+      TOOLS_TOKEN: ${TOOLS_TOKEN}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-sample}
+      MODEL_NAME: ${MODEL_NAME:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile, target: api }
+    environment:
+      DATABASE_URL: postgres://roamly:${POSTGRES_PASSWORD}@db:5432/roamly
+      AGENT_URL: http://agents:8000
+      AGENT_TOKEN: ${AGENT_TOKEN}
+      APP_ENV: ${APP_ENV:-production}
+      DEV_LOGIN: ${DEV_LOGIN:-false}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      RUNS_PER_USER_PER_DAY: ${RUNS_PER_USER_PER_DAY:-20}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  data:

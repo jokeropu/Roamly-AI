@@ -1,0 +1,130 @@
+// Package config reads process settings from the environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type API struct {
+	Addr               string
+	DatabaseURL        string
+	PublicURL          string
+	AgentURL           string
+	AgentToken         string
+	GoogleClientID     string
+	GoogleClientSecret string
+	DevLogin           bool
+	Production         bool
+	StaticDir          string
+	Workers            int
+	RunsPerDay         int
+}
+
+type Tools struct {
+	Addr         string
+	DatabaseURL  string
+	Token        string
+	Mode         string // "sample" or "live"
+	SerpAPIKey   string
+	GeoapifyKey  string
+	TavilyKey    string
+	SerpAPILimit int
+	GeoLimit     int
+	TavilyLimit  int
+	MeteoLimit   int
+}
+
+func get(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+
+func num(k string, def int) (int, error) {
+	v := get(k, "")
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s must be a positive whole number", k)
+	}
+	return n, nil
+}
+
+func LoadAPI() (API, error) {
+	c := API{
+		Addr:               get("API_ADDR", ":8080"),
+		DatabaseURL:        get("DATABASE_URL", ""),
+		PublicURL:          strings.TrimRight(get("PUBLIC_URL", "http://localhost:8080"), "/"),
+		AgentURL:           strings.TrimRight(get("AGENT_URL", "http://localhost:8000"), "/"),
+		AgentToken:         get("AGENT_TOKEN", ""),
+		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
+		DevLogin:           get("DEV_LOGIN", "false") == "true",
+		Production:         get("APP_ENV", "production") == "production",
+		StaticDir:          get("STATIC_DIR", ""),
+	}
+	var err1, err2 error
+	c.Workers, err1 = num("RUN_WORKERS", 4)
+	c.RunsPerDay, err2 = num("RUNS_PER_USER_PER_DAY", 20)
+	errs := []error{err1, err2}
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	if c.AgentToken == "" {
+		errs = append(errs, errors.New("AGENT_TOKEN is required"))
+	}
+	if c.Production && c.DevLogin {
+		errs = append(errs, errors.New("DEV_LOGIN cannot be used when APP_ENV is production"))
+	}
+	if c.Production && !strings.HasPrefix(c.PublicURL, "https://") {
+		errs = append(errs, errors.New("PUBLIC_URL must use https in production"))
+	}
+	if !c.DevLogin && (c.GoogleClientID == "" || c.GoogleClientSecret == "") {
+		errs = append(errs, errors.New("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or DEV_LOGIN=true for local use"))
+	}
+	return c, errors.Join(errs...)
+}
+
+func LoadTools() (Tools, error) {
+	c := Tools{
+		Addr:        get("TOOLS_ADDR", ":8090"),
+		DatabaseURL: get("DATABASE_URL", ""),
+		Token:       get("TOOLS_TOKEN", ""),
+		Mode:        get("TRAVEL_DATA_MODE", "sample"),
+		SerpAPIKey:  get("SERPAPI_API_KEY", ""),
+		GeoapifyKey: get("GEOAPIFY_API_KEY", ""),
+		TavilyKey:   get("TAVILY_API_KEY", ""),
+	}
+	var errs []error
+	for _, l := range []struct {
+		key string
+		def int
+		dst *int
+	}{
+		{"SERPAPI_MONTHLY_LIMIT", 240, &c.SerpAPILimit},
+		{"GEOAPIFY_DAILY_LIMIT", 2900, &c.GeoLimit},
+		{"TAVILY_MONTHLY_LIMIT", 950, &c.TavilyLimit},
+		{"OPEN_METEO_DAILY_LIMIT", 9000, &c.MeteoLimit},
+	} {
+		n, err := num(l.key, l.def)
+		*l.dst = n
+		errs = append(errs, err)
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	if c.Token == "" {
+		errs = append(errs, errors.New("TOOLS_TOKEN is required"))
+	}
+	if c.Mode != "sample" && c.Mode != "live" {
+		errs = append(errs, errors.New("TRAVEL_DATA_MODE must be sample or live"))
+	}
+	return c, errors.Join(errs...)
+}
