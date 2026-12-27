@@ -67,6 +67,13 @@ blockquote { margin: 0 0 1.5rem; padding-left: 1rem; border-left: 3px solid var(
 .flight { display: flex; justify-content: space-between; gap: 1rem; padding: 0.9rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 0.5rem; }
 .price { display: grid; text-align: right; flex-shrink: 0; }
 .price strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.costs { width: 100%; max-width: 42rem; border-collapse: collapse; }
+.costs th { text-align: left; font-weight: 400; padding: 0.5rem 1rem 0.5rem 0; }
+.costs td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.costs tr { border-bottom: 1px solid var(--line); }
+.costs tfoot tr:first-child > * { font-weight: 700; }
+.costs .over > * { color: var(--bad); font-weight: 600; }
+.warn { color: var(--warn); }
 details summary { cursor: pointer; color: var(--main); margin-bottom: 0.6rem; }
 .days { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
 .day { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }

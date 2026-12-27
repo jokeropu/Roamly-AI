@@ -1,4 +1,8 @@
-"""The LangGraph workflow: intake, optional question, supervisor, parallel specialists, itinerary."""
+"""The LangGraph workflow.
+
+Intake, with a pause for missing details, then a supervisor and parallel specialists. After that the itinerary is
+written, checked by code and reviewed, and goes back to the writer at most twice.
+"""
 
 import datetime as dt
 import logging
@@ -11,20 +15,25 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 
 from .brain import AgentError, Brain, Meter
-from .models import TripRequest
-from .planning import build_plan, options_by_id, problems, question_text, repair
+from .budget import currencies_to_convert, work_out
+from .models import Draft, TripRequest
+from .planning import build_plan, faults, question_text, repair
 from .toolbox import Toolbox
 
 log = logging.getLogger(__name__)
 
 MAX_QUESTIONS = 3
+MAX_REWRITES = 2
 LABELS = {
     "intake": "Reading your request",
     "supervisor": "Choosing specialists",
     "flights": "Finding flights",
+    "stays": "Finding hotels",
     "weather": "Checking the weather",
     "activities": "Finding places",
     "itinerary": "Writing the itinerary",
+    "costs": "Adding up costs",
+    "reviewer": "Reviewing the plan",
 }
 
 
@@ -42,6 +51,11 @@ class State(TypedDict, total=False):
     results: Annotated[list[dict[str, Any]], operator.add]
     notices: Annotated[list[str], operator.add]
     usage: Annotated[dict[str, int], add_usage]
+    rates: dict[str, dict[str, Any]]
+    draft: dict[str, Any]
+    faults: list[str]
+    rewrites: int
+    review: dict[str, Any]
     plan: dict[str, Any]
 
 
@@ -96,6 +110,7 @@ def build_graph(
             name
             for name, on in (
                 ("flights", choice.flights and trip.wants_flights and bool(trip.origin_city)),
+                ("stays", choice.stays and trip.needs_hotel),
                 ("weather", choice.weather),
                 ("activities", choice.activities),
             )
@@ -145,30 +160,73 @@ def build_graph(
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
         trip, results, m = TripRequest(**state["trip"]), state.get("results", []), meter(state)
-        draft = await brain.write(trip, results, None, [], m)
-        faults = problems(draft, trip, results)
-        if faults:
-            emit("agent.progress", "itinerary", summary="Fixing problems in the draft")
-            draft = await brain.write(trip, results, draft, faults, m)
-            if left := problems(draft, trip, results):
-                log.warning("draft repaired in code: %d problems left", len(left))
-                draft = repair(draft, trip, results)
-        notices = trip.assumptions + state.get("notices", [])
-        flight = options_by_id(results, "search_flights").get(draft.flight_id)
-        if (
-            flight
-            and trip.budget_amount
-            and flight["currency"] == trip.currency
-            and flight["price"] > trip.budget_amount
-        ):
-            notices = [*notices, "The flight alone costs more than your budget."]
-        emit("agent.finished", "itinerary", summary=f"{len(draft.days)} days planned")
-        return {"plan": build_plan(draft, trip, results, notices), "usage": m.usage()}
+        old, wrong = state.get("draft"), state.get("faults", [])
+        draft = await brain.write(trip, results, Draft(**old) if old else None, wrong, m)
+        emit(
+            "agent.finished", "itinerary", summary="Improved after checks" if old else f"{len(draft.days)} days planned"
+        )
+        rewrites = state.get("rewrites", 0) + (1 if old else 0)
+        return {"draft": draft.model_dump(), "rewrites": rewrites, "faults": [], "usage": m.usage()}
+
+    async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        rates = {}
+        for currency in currencies_to_convert(trip, results):
+            res = await tools.call("get_exchange_rate", {"from": currency, "to": trip.currency})
+            for item in res["items"][:1]:
+                extra = {k: res.get(k, "") for k in ("source", "source_url", "checked_at", "sample")}
+                rates[currency] = item | extra
+        return rates
+
+    async def costs(state: State) -> State:
+        """Code checks the draft and works out its cost before a model reviews it."""
+        emit("agent.started", "costs")
+        trip, results, draft = TripRequest(**state["trip"]), state.get("results", []), Draft(**state["draft"])
+        rates = state["rates"] if "rates" in state else await exchange_rates(trip, results)
+        wrong, advice = faults(draft, trip, results, rates)
+        may_rewrite = state.get("rewrites", 0) < MAX_REWRITES
+        if wrong and not may_rewrite:
+            log.warning("draft repaired in code: %d problems left", len(wrong))
+            draft, wrong = repair(draft, trip, results), []
+        emit(
+            "agent.finished",
+            "costs",
+            summary="Sent back to be fixed" if (wrong or advice) and may_rewrite else "Checked",
+        )
+        return {"rates": rates, "draft": draft.model_dump(), "faults": [*wrong, *advice] if may_rewrite else []}
+
+    async def reviewer(state: State) -> State:
+        emit("agent.started", "reviewer")
+        trip, results, m = TripRequest(**state["trip"]), state.get("results", []), meter(state)
+        draft = Draft(**state["draft"])
+        try:
+            found = await brain.review(trip, results, draft, work_out(draft, trip, results, state["rates"]), m)
+        except Exception:  # the plan has passed the checks in code, so it is still worth showing
+            log.exception("reviewer failed")
+            emit("agent.finished", "reviewer", ok=False, summary="Could not finish")
+            return {"review": {"done": False, "problems": []}, "usage": m.usage()}
+        again = bool(found) and state.get("rewrites", 0) < MAX_REWRITES
+        emit("agent.finished", "reviewer", summary="Asked for changes" if again else "Finished")
+        return {"review": {"done": True, "problems": found}, "faults": found if again else [], "usage": m.usage()}
+
+    async def finish(state: State) -> State:
+        trip, notices = TripRequest(**state["trip"]), state.get("notices", [])
+        plan = build_plan(
+            Draft(**state["draft"]),
+            trip,
+            state.get("results", []),
+            trip.assumptions + notices,
+            state["rates"],
+            state["review"],
+        )
+        return {"plan": plan}
 
     def after_intake(state: State) -> str:
         if state["refused"]:
             return END
         return "ask" if state["missing"] else "supervisor"
+
+    def after_check(ready: str) -> Callable[[State], str]:
+        return lambda state: "itinerary" if state["faults"] else ready
 
     def fan_out(state: State) -> list[Send] | str:
         return [Send(a, state) for a in state["agents"]] or "itinerary"
@@ -178,16 +236,23 @@ def build_graph(
     g.add_node("ask", ask)
     g.add_node("supervisor", supervisor)
     g.add_node("flights", specialist("flights", brain.find_flights))
+    g.add_node("stays", specialist("stays", brain.find_stays))
     g.add_node("weather", specialist("weather", weather_work))
     g.add_node("activities", specialist("activities", brain.find_activities))
     g.add_node("itinerary", itinerary)
+    g.add_node("costs", costs)
+    g.add_node("reviewer", reviewer)
+    g.add_node("finish", finish)
     g.add_edge(START, "intake")
     g.add_conditional_edges("intake", after_intake, ["ask", "supervisor", END])
     g.add_edge("ask", "intake")
-    g.add_conditional_edges("supervisor", fan_out, ["flights", "weather", "activities", "itinerary"])
-    for name in ("flights", "weather", "activities"):
+    g.add_conditional_edges("supervisor", fan_out, ["flights", "stays", "weather", "activities", "itinerary"])
+    for name in ("flights", "stays", "weather", "activities"):
         g.add_edge(name, "itinerary")
-    g.add_edge("itinerary", END)
+    g.add_edge("itinerary", "costs")
+    g.add_conditional_edges("costs", after_check("reviewer"), ["itinerary", "reviewer"])
+    g.add_conditional_edges("reviewer", after_check("finish"), ["itinerary", "finish"])
+    g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
 
 
@@ -197,6 +262,8 @@ def fixed_args(tool: str, trip: TripRequest) -> dict[str, Any]:
     if tool == "search_flights":
         back = {"return_date": dates[-1]} if len(dates) > 1 else {}
         return {"depart_date": dates[0], "adults": trip.travellers, "currency": trip.currency, **back}
+    if tool == "search_hotels":
+        return {"place": trip.place, "check_in": dates[0], "check_out": dates[-1], "travellers": trip.travellers}
     if tool == "get_weather":
         return {"place": trip.place, "start_date": dates[0], "end_date": dates[-1]}
     if tool == "search_places":

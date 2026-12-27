@@ -23,9 +23,9 @@ type Cache interface {
 	Take(ctx context.Context, provider, period string, limit int) (bool, error)
 }
 
-type Keys struct{ SerpAPI, Geoapify, Tavily string }
+type Keys struct{ SerpAPI, Geoapify, Tavily, Nuitee string }
 
-type Limits struct{ SerpAPI, Geoapify, Tavily, OpenMeteo int }
+type Limits struct{ SerpAPI, Geoapify, Tavily, OpenMeteo, Nuitee, Frankfurter int }
 
 type Service struct {
 	Live   bool
@@ -35,18 +35,22 @@ type Service struct {
 	HTTP   *http.Client
 	Now    func() time.Time
 	Base   BaseURLs
+	// GuestNationality is a two-letter country code. Some hotel prices depend on it.
+	GuestNationality string
 }
 
 // BaseURLs can be replaced in tests.
-type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, Tavily string }
+type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, Tavily, Nuitee, Frankfurter string }
 
 var DefaultURLs = BaseURLs{
-	SerpAPI:  "https://serpapi.com/search.json",
-	Geocode:  "https://geocoding-api.open-meteo.com/v1/search",
-	Forecast: "https://api.open-meteo.com/v1/forecast",
-	Archive:  "https://archive-api.open-meteo.com/v1/archive",
-	Geoapify: "https://api.geoapify.com/v2/places",
-	Tavily:   "https://api.tavily.com/search",
+	SerpAPI:     "https://serpapi.com/search.json",
+	Geocode:     "https://geocoding-api.open-meteo.com/v1/search",
+	Forecast:    "https://api.open-meteo.com/v1/forecast",
+	Archive:     "https://archive-api.open-meteo.com/v1/archive",
+	Geoapify:    "https://api.geoapify.com/v2/places",
+	Tavily:      "https://api.tavily.com/search",
+	Nuitee:      "https://api.liteapi.travel/v3.0/hotels/rates",
+	Frankfurter: "https://api.frankfurter.dev/v2/rate",
 }
 
 // unavailable is a failure that is safe to show to the traveller.
@@ -57,8 +61,9 @@ func (u unavailable) Error() string { return string(u) }
 const maxTripDays = 30
 
 var (
-	iata     = regexp.MustCompile(`^[A-Z]{3}$`)
-	category = map[string]string{
+	flightCurrencies = []string{"USD", "EUR", "GBP", "INR", "AUD", "CAD", "JPY", "SGD", "AED", "CHF"}
+	iata             = regexp.MustCompile(`^[A-Z]{3}$`)
+	category         = map[string]string{
 		"sights":        "tourism.sights,tourism.attraction",
 		"museums":       "entertainment.museum,entertainment.culture",
 		"food":          "catering.restaurant,catering.cafe",
@@ -89,9 +94,16 @@ func dates(from, to string) (a, b time.Time, err error) {
 	return
 }
 
+// found is what a provider returned. Test marks data from a provider's own test system.
+type found[T any] struct {
+	items []T
+	link  string
+	test  bool
+}
+
 // answer checks the cache, calls the provider and turns every failure into an "unavailable" result.
 func answer[T any](ctx context.Context, s *Service, name string, query any, ttl time.Duration, source string,
-	sample func() []T, live func(ctx context.Context) ([]T, string, error)) Result[T] {
+	sample func() []T, live func(ctx context.Context) (found[T], error)) Result[T] {
 	res := Result[T]{Status: "ok", Source: source, CheckedAt: s.Now().UTC(), Items: []T{}}
 	if !s.Live {
 		res.Source, res.Sample, res.Items = "Sample data", true, sample()
@@ -110,7 +122,7 @@ func answer[T any](ctx context.Context, s *Service, name string, query any, ttl 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	items, link, err := live(ctx)
+	got, err := live(ctx)
 	if err != nil {
 		res.Status, res.Reason = "unavailable", source+" could not be reached"
 		var u unavailable
@@ -120,11 +132,14 @@ func answer[T any](ctx context.Context, s *Service, name string, query any, ttl 
 		slog.Warn("provider call failed", "tool", name, "error", err)
 		return res
 	}
-	if len(items) == 0 {
+	if len(got.items) == 0 {
 		res.Status, res.Reason = "unavailable", source+" returned no results"
 		return res
 	}
-	res.Items, res.SourceURL = items, link
+	res.Items, res.SourceURL, res.Sample = got.items, got.link, got.test
+	if got.test {
+		res.Source += " (test data)"
+	}
 	if b, err := json.Marshal(res); err == nil {
 		if err := s.Cache.Put(ctx, key, b, ttl); err != nil {
 			slog.Warn("cache write failed", "tool", name, "error", err)
@@ -140,7 +155,8 @@ func refuse[T any](s *Service, err error) Result[T] {
 func (s *Service) Flights(ctx context.Context, q FlightQuery) Result[Flight] {
 	q.Origin, q.Destination = strings.ToUpper(strings.TrimSpace(q.Origin)), strings.ToUpper(strings.TrimSpace(q.Destination))
 	q.Currency = strings.ToUpper(strings.TrimSpace(q.Currency))
-	if !iata.MatchString(q.Currency) {
+	// Prices are asked for in a widely supported currency. The budget step converts the rest.
+	if !slices.Contains(flightCurrencies, q.Currency) {
 		q.Currency = "USD"
 	}
 	q.Adults = min(max(q.Adults, 1), 9)
@@ -160,7 +176,7 @@ func (s *Service) Flights(ctx context.Context, q FlightQuery) Result[Flight] {
 	}
 	return answer(ctx, s, "flights", q, 3*time.Hour, "Google Flights via SerpApi",
 		func() []Flight { return sampleFlights(q) },
-		func(ctx context.Context) ([]Flight, string, error) { return s.serpFlights(ctx, q) })
+		func(ctx context.Context) (found[Flight], error) { return s.serpFlights(ctx, q) })
 }
 
 func (s *Service) Weather(ctx context.Context, q WeatherQuery) Result[WeatherDay] {
@@ -170,7 +186,7 @@ func (s *Service) Weather(ctx context.Context, q WeatherQuery) Result[WeatherDay
 	}
 	return answer(ctx, s, "weather", q, 3*time.Hour, "Open-Meteo",
 		func() []WeatherDay { return sampleWeather(q.Place, a, b) },
-		func(ctx context.Context) ([]WeatherDay, string, error) { return s.meteo(ctx, q.Place, a, b) })
+		func(ctx context.Context) (found[WeatherDay], error) { return s.meteo(ctx, q.Place, a, b) })
 }
 
 func (s *Service) Places(ctx context.Context, q PlaceQuery) Result[Place] {
@@ -190,7 +206,35 @@ func (s *Service) Places(ctx context.Context, q PlaceQuery) Result[Place] {
 	}
 	return answer(ctx, s, "places", q, 7*24*time.Hour, "Geoapify",
 		func() []Place { return samplePlaces(q) },
-		func(ctx context.Context) ([]Place, string, error) { return s.geoapify(ctx, q) })
+		func(ctx context.Context) (found[Place], error) { return s.geoapify(ctx, q) })
+}
+
+func (s *Service) Hotels(ctx context.Context, q HotelQuery) Result[Hotel] {
+	in, out, err := dates(q.CheckIn, q.CheckOut)
+	if err != nil {
+		return refuse[Hotel](s, err)
+	}
+	if !out.After(in) || in.Before(s.Now().Truncate(24*time.Hour)) {
+		return refuse[Hotel](s, unavailable("check-in must be today or later, and check-out must be after it"))
+	}
+	if strings.TrimSpace(q.Place) == "" {
+		return refuse[Hotel](s, unavailable("place is required"))
+	}
+	q.Travellers, q.MinStars = min(max(q.Travellers, 1), 9), min(max(q.MinStars, 0), 5)
+	nights := int(out.Sub(in).Hours() / 24)
+	return answer(ctx, s, "hotels", q, time.Hour, "Nuitee",
+		func() []Hotel { return sampleHotels(q, nights) },
+		func(ctx context.Context) (found[Hotel], error) { return s.nuitee(ctx, q, nights) })
+}
+
+func (s *Service) ExchangeRate(ctx context.Context, q RateQuery) Result[Rate] {
+	q.From, q.To = strings.ToUpper(strings.TrimSpace(q.From)), strings.ToUpper(strings.TrimSpace(q.To))
+	if !iata.MatchString(q.From) || !iata.MatchString(q.To) || q.From == q.To {
+		return refuse[Rate](s, unavailable("from and to must be two different three-letter currency codes"))
+	}
+	return answer(ctx, s, "rate", q, 12*time.Hour, "Frankfurter",
+		func() []Rate { return sampleRate(q, s.Now()) },
+		func(ctx context.Context) (found[Rate], error) { return s.frankfurter(ctx, q) })
 }
 
 func (s *Service) Web(ctx context.Context, q WebQuery) Result[WebPage] {
@@ -200,7 +244,7 @@ func (s *Service) Web(ctx context.Context, q WebQuery) Result[WebPage] {
 	}
 	return answer(ctx, s, "web", q, 24*time.Hour, "Tavily web search",
 		func() []WebPage { return sampleWeb(q) },
-		func(ctx context.Context) ([]WebPage, string, error) { return s.tavily(ctx, q) })
+		func(ctx context.Context) (found[WebPage], error) { return s.tavily(ctx, q) })
 }
 
 func shortID(prefix string, parts ...any) string {

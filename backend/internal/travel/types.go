@@ -70,6 +70,46 @@ type Place struct {
 	Lon      float64 `json:"lon"`
 }
 
+type HotelQuery struct {
+	Place      string `json:"place" jsonschema:"city and country to stay in"`
+	CheckIn    string `json:"check_in" jsonschema:"YYYY-MM-DD"`
+	CheckOut   string `json:"check_out" jsonschema:"YYYY-MM-DD"`
+	Travellers int    `json:"travellers" jsonschema:"1 to 9; two share a room"`
+	MinStars   int    `json:"min_stars,omitempty" jsonschema:"0 for any, up to 5"`
+}
+
+// Hotel is one offer. Total is paid to book the whole stay for everyone, and
+// PayAtHotel is charged on top by the hotel.
+type Hotel struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Address    string  `json:"address"`
+	Stars      float64 `json:"stars,omitempty"`
+	Rating     float64 `json:"rating,omitempty" jsonschema:"guest score out of 10"`
+	Room       string  `json:"room"`
+	Board      string  `json:"board"`
+	Refundable bool    `json:"refundable"`
+	CheckIn    string  `json:"check_in"`
+	CheckOut   string  `json:"check_out"`
+	Nights     int     `json:"nights"`
+	Rooms      int     `json:"rooms"`
+	Total      float64 `json:"total"`
+	PayAtHotel float64 `json:"pay_at_hotel"`
+	Currency   string  `json:"currency"`
+}
+
+type RateQuery struct {
+	From string `json:"from" jsonschema:"three-letter currency code"`
+	To   string `json:"to" jsonschema:"three-letter currency code"`
+}
+
+type Rate struct {
+	From string  `json:"from"`
+	To   string  `json:"to"`
+	Rate float64 `json:"rate" jsonschema:"one unit of from, in to"`
+	Date string  `json:"date"`
+}
+
 type WebQuery struct {
 	Query string `json:"query" jsonschema:"what to search the web for"`
 }

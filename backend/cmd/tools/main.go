@@ -31,6 +31,8 @@ func add[In, T any](s *mcp.Server, name, about string, fn func(context.Context, 
 func newServer(t *travel.Service) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "roamly-travel-tools", Version: "0.1.0"}, nil)
 	add(s, "search_flights", "Find flights with prices between two airports.", t.Flights)
+	add(s, "search_hotels", "Find hotel offers with the total price of the stay.", t.Hotels)
+	add(s, "get_exchange_rate", "Get the latest daily exchange rate between two currencies.", t.ExchangeRate)
 	add(s, "search_places", "Find places to visit or eat in a city, by category.", t.Places)
 	add(s, "search_web", "Search the web for travel advice, events and opening times.", t.Web)
 	add(s, "get_weather", "Daily weather for a place: a forecast for near dates, last year's weather for later ones.", t.Weather)
@@ -73,8 +75,9 @@ func run() error {
 	}
 	server := newServer(&travel.Service{
 		Live: cfg.Mode == "live", Cache: travel.PGCache{Pool: pool}, HTTP: &http.Client{}, Now: time.Now, Base: travel.DefaultURLs,
-		Keys:   travel.Keys{SerpAPI: cfg.SerpAPIKey, Geoapify: cfg.GeoapifyKey, Tavily: cfg.TavilyKey},
-		Limits: travel.Limits{SerpAPI: cfg.SerpAPILimit, Geoapify: cfg.GeoLimit, Tavily: cfg.TavilyLimit, OpenMeteo: cfg.MeteoLimit},
+		GuestNationality: cfg.Nationality,
+		Keys:             travel.Keys{SerpAPI: cfg.SerpAPIKey, Geoapify: cfg.GeoapifyKey, Tavily: cfg.TavilyKey, Nuitee: cfg.NuiteeKey},
+		Limits:           travel.Limits{SerpAPI: cfg.SerpAPILimit, Geoapify: cfg.GeoLimit, Tavily: cfg.TavilyLimit, OpenMeteo: cfg.MeteoLimit, Nuitee: cfg.NuiteeLimit, Frankfurter: cfg.RateLimit},
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
