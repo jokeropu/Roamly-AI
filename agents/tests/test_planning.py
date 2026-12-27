@@ -1,0 +1,46 @@
+from roamly_agents.models import Day, Draft, Item, TripRequest
+from roamly_agents.planning import problems, repair
+
+from .conftest import TODAY
+
+TRIP = TripRequest(on_topic=True, destination_city="Rome", origin_city="Oslo", start_date="2027-02-27", days=3)
+
+
+def item(start: str, end: str, **k: str) -> Item:
+    return Item(start=start, end=end, title="x", kind=k.pop("kind", "activity"), **k)  # type: ignore[arg-type]
+
+
+def days(*first: Item) -> list[Day]:
+    ok = item("10:00", "11:00")
+    return [Day(date=d, title="t", items=list(first) if i == 0 else [ok]) for i, d in enumerate(TRIP.dates())]
+
+
+def test_dates_cross_a_month_end():
+    assert TRIP.dates() == ["2027-02-27", "2027-02-28", "2027-03-01"]
+
+
+def test_missing_rejects_past_dates_and_long_trips():
+    t = TRIP.model_copy(update={"start_date": "2026-01-01", "days": 40})
+    assert t.missing(TODAY) == ["start_date", "days"]
+    assert TRIP.model_copy(update={"origin_city": "", "wants_flights": False}).missing(TODAY) == []
+
+
+def test_good_draft_has_no_problems():
+    assert problems(Draft(summary="", days=days(item("09:00", "10:00"), item("10:00", "12:00"))), TRIP, []) == []
+
+
+def test_problems_are_found_and_repaired():
+    bad = Draft(
+        summary="", flight_id="nope",
+        days=days(item("09:00", "11:00"), item("10:00", "12:00"), item("9am", "10am"), item("15:00", "14:00"))[:2],
+    )  # fmt: skip
+    found = " ".join(problems(bad, TRIP, []))
+    for part in ("exactly these dates", "flight_id must be empty", "overlaps", "HH:MM", "ends before"):
+        assert part in found
+    fixed = repair(bad, TRIP, [])
+    assert [d.date for d in fixed.days] == TRIP.dates() and len(fixed.days[0].items) == 1 and fixed.flight_id == ""
+
+
+def test_overnight_flight_blocks_the_rest_of_the_day():
+    d = Draft(summary="", days=days(item("22:00", "06:00", kind="flight"), item("22:30", "23:00")))
+    assert any("overlaps" in p for p in problems(d, TRIP, []))

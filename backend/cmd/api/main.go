@@ -1,0 +1,95 @@
+// Command api runs the Roamly backend: browser API, job workers and web app.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/jokeropu/roamly-ai/backend/internal/agentclient"
+	"github.com/jokeropu/roamly-ai/backend/internal/auth"
+	"github.com/jokeropu/roamly-ai/backend/internal/config"
+	"github.com/jokeropu/roamly-ai/backend/internal/db"
+	"github.com/jokeropu/roamly-ai/backend/internal/httpapi"
+	"github.com/jokeropu/roamly-ai/backend/internal/runs"
+	"github.com/jokeropu/roamly-ai/backend/internal/store"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if err := run(); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.LoadAPI()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	st := &store.Store{Pool: pool}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: cfg.AgentURL, Token: cfg.AgentToken, HTTP: &http.Client{}}})
+	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
+		Logger:               slog.Default(),
+		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: cfg.Workers}},
+		RescueStuckJobsAfter: 7 * time.Minute, // picks up runs left behind by a crashed server
+		Workers:              workers,
+	})
+	if err != nil {
+		return err
+	}
+	// Workers get their own context, so shutdown can stop them in order below.
+	if err := jobs.Start(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	hub := runs.NewHub()
+	go hub.Listen(ctx, pool)
+
+	api := &httpapi.API{
+		Store: st, Queue: runs.Queue{Client: jobs}, Hub: hub,
+		DevLogin: cfg.DevLogin, RunsPerDay: cfg.RunsPerDay, StaticDir: cfg.StaticDir, Done: ctx.Done(),
+		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
+			RedirectURL: cfg.PublicURL + "/api/auth/google/callback"},
+	}
+	srv := &http.Server{Addr: cfg.Addr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	fail := make(chan error, 1)
+	go func() { fail <- srv.ListenAndServe() }()
+	slog.Info("api listening", "addr", cfg.Addr)
+	select {
+	case err = <-fail:
+	case <-ctx.Done():
+	}
+	end, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if serr := srv.Shutdown(end); serr != nil {
+		slog.Warn("http shutdown", "error", serr)
+	}
+	// Interrupted jobs go back to the queue and continue from their last saved step.
+	if serr := jobs.StopAndCancel(end); serr != nil {
+		slog.Warn("worker shutdown", "error", serr)
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
