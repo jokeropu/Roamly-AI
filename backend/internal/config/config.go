@@ -4,10 +4,15 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// hostRe keeps anything but a host name out of the content security policy.
+var hostRe = regexp.MustCompile(`^[A-Za-z0-9.-]+(:\d+)?$`)
 
 type API struct {
 	Addr               string
@@ -20,6 +25,8 @@ type API struct {
 	DevLogin           bool
 	Production         bool
 	StaticDir          string
+	MapTiles           string // address pattern of map images, or empty for no map
+	MapCredit          string
 	Workers            int
 	RunsPerDay         int
 	ModelCallsPerUser  int
@@ -75,6 +82,8 @@ func LoadAPI() (API, error) {
 		DevLogin:           get("DEV_LOGIN", "false") == "true",
 		Production:         get("APP_ENV", "production") == "production",
 		StaticDir:          get("STATIC_DIR", ""),
+		MapTiles:           get("MAP_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+		MapCredit:          get("MAP_CREDIT", "© OpenStreetMap contributors"),
 	}
 	var err1, err2, err3, err4 error
 	c.Workers, err1 = num("RUN_WORKERS", 4)
@@ -82,6 +91,11 @@ func LoadAPI() (API, error) {
 	c.ModelCallsPerUser, err3 = num("MODEL_CALLS_PER_USER_PER_DAY", 250)
 	c.ModelCallsPerDay, err4 = num("MODEL_CALLS_PER_DAY", 1000)
 	errs := []error{err1, err2, err3, err4}
+	if c.MapTiles == "off" {
+		c.MapTiles = ""
+	} else if u, err := url.Parse(c.MapTiles); err != nil || u.Scheme != "https" || !hostRe.MatchString(u.Host) {
+		errs = append(errs, errors.New("MAP_TILE_URL must be an https address, or off"))
+	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}

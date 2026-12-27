@@ -31,10 +31,17 @@ type Revise struct {
 	Change    string `json:"change"`
 }
 
+// Preferences are the traveller's saved wishes. The agent service lets the request itself win over them.
+type Preferences struct {
+	HomeCity string   `json:"home_city"`
+	Needs    []string `json:"needs"`
+}
+
 type Request struct {
-	RequestText string  `json:"request_text"`
-	Revise      *Revise `json:"revise,omitempty"`
-	Resume      *Resume `json:"resume,omitempty"`
+	RequestText string       `json:"request_text"`
+	Preferences *Preferences `json:"preferences,omitempty"`
+	Revise      *Revise      `json:"revise,omitempty"`
+	Resume      *Resume      `json:"resume,omitempty"`
 }
 
 type Event struct {

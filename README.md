@@ -80,6 +80,19 @@ A change starts a new run from the saved results of the version it changes. Only
 again, and code compares the two plans to list what is different. The earlier version is never altered, so a change
 that fails or is stopped leaves the traveller where they were. A decision names one exact version.
 
+### Preferences, sharing and export
+
+Saved preferences fill gaps in a new request, and the plan says when they were used. The request itself wins.
+
+A share link shows one version, chosen by its owner, to anyone who has the link. It leaves out the request, budget,
+needs, changes and reviewer notes. Stopping it ends the link for good.
+
+The calendar file uses the local time of each place. For a PDF, use "Print or save as PDF" and choose PDF as the
+printer. The map appears when a plan has places with known positions, which needs `GEOAPIFY_API_KEY` in live mode.
+Map images come from OpenStreetMap, whose servers then see the visitor's address and the area shown. Its
+[policy](https://operations.osmfoundation.org/policies/tiles/) allows light use only, so set `MAP_TILE_URL` to a paid
+provider for a busy site, or to `off`.
+
 ### Safety checks
 
 - Invisible characters are removed from what people type and from search results.

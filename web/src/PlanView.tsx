@@ -1,6 +1,9 @@
+import { lazy, Suspense } from "react";
 import type { Costs, Flight, Hotel, Plan, Weather } from "./api";
 
-const day = (iso: string) =>
+const DayMap = lazy(() => import("./DayMap"));
+
+export const day = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const money = (n: number, currency: string, digits = 0) => {
@@ -106,6 +109,7 @@ function CostTable({ c }: { c: Costs }) {
 }
 
 export function PlanView({ plan }: { plan: Plan }) {
+  const hasMap = plan.days.some((d) => d.items.some((i) => i.place?.lat || i.place?.lon));
   return (
     <article>
       {plan.sample && (
@@ -188,6 +192,8 @@ export function PlanView({ plan }: { plan: Plan }) {
           ))}
         </div>
       </section>
+
+      {hasMap && <Suspense fallback={null}><DayMap days={plan.days} /></Suspense>}
 
       {plan.tips.length > 0 && (
         <section>

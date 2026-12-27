@@ -20,6 +20,11 @@ class Resume(BaseModel):
     answer: str = Field(max_length=500)
 
 
+class Preferences(BaseModel):
+    home_city: str = Field("", max_length=100)
+    needs: list[str] = Field(default_factory=list, max_length=10)
+
+
 class Revise(BaseModel):
     base_run_id: UUID
     change: str = Field(min_length=1, max_length=1000)
@@ -27,6 +32,7 @@ class Revise(BaseModel):
 
 class Execute(BaseModel):
     request_text: str = Field(min_length=1, max_length=2000)
+    preferences: Preferences | None = None
     revise: Revise | None = None
     resume: Resume | None = None
 
@@ -52,6 +58,8 @@ async def execute(graph: Any, run_id: str, req: Execute, limit_seconds: int) -> 
                     "notices": [],
                     "usage": {},
                 }
+                if req.preferences:
+                    graph_input["preferences"] = req.preferences.model_dump()
                 if req.revise:
                     graph_input |= {"change": req.revise.change, "base": await earlier(graph, req.revise.base_run_id)}
             elif state.interrupts:

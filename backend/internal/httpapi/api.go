@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +42,8 @@ type API struct {
 	DevLogin  bool
 	Limits    store.Limits
 	StaticDir string
+	MapTiles  string
+	MapCredit string
 	Done      <-chan struct{} // closed at shutdown, so open event streams end
 }
 
@@ -76,7 +79,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrAppLimit):
 		status, msg = http.StatusTooManyRequests, "Roamly has reached its limit for all travellers today. Please try again later."
 	default:
-		slog.Error("request failed", "path", r.URL.Path, "request_id", middleware.GetReqID(r.Context()), "error", err)
+		slog.Error("request failed", "path", logPath(r.URL.Path), "request_id", middleware.GetReqID(r.Context()), "error", err)
 	}
 	reply(w, status, map[string]string{"error": msg})
 }
@@ -127,7 +130,7 @@ func id(r *http.Request) (string, error) {
 
 func (a *API) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, accessLog, middleware.Recoverer, headers)
+	r.Use(middleware.RequestID, accessLog, middleware.Recoverer, a.headers)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) })
 	r.Method("GET", "/readyz", handler(func(w http.ResponseWriter, r *http.Request) error {
 		if err := a.Store.Pool.Ping(r.Context()); err != nil {
@@ -142,6 +145,10 @@ func (a *API) Handler() http.Handler {
 		r.Get("/auth/options", func(w http.ResponseWriter, _ *http.Request) {
 			reply(w, 200, map[string]bool{"google": a.Auth.GoogleEnabled(), "dev": a.DevLogin})
 		})
+		r.Get("/map", func(w http.ResponseWriter, _ *http.Request) {
+			reply(w, 200, map[string]string{"tiles": a.MapTiles, "credit": a.MapCredit})
+		})
+		r.Method("GET", "/shared/{token}", handler(a.shared))
 		if a.Auth.GoogleEnabled() {
 			r.Method("GET", "/auth/google", handler(a.Auth.StartGoogle))
 			r.Get("/auth/google/callback", func(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +180,12 @@ func (a *API) Handler() http.Handler {
 			r.Method("POST", "/trips/{id}/messages", handler(a.answer))
 			r.Method("GET", "/plans/{id}", handler(a.getPlan))
 			r.Method("POST", "/plans/{id}/decision", handler(a.decide))
+			r.Method("GET", "/plans/{id}/calendar.ics", handler(a.calendar))
+			r.Method("POST", "/plans/{id}/share", handler(a.sharePlan))
+			r.Method("DELETE", "/trips/{id}/share", handler(a.stopSharing))
+			r.Method("GET", "/preferences", handler(a.getPreferences))
+			r.Method("PUT", "/preferences", handler(a.savePreferences))
+			r.Method("DELETE", "/preferences", handler(a.deletePreferences))
 			r.Method("GET", "/usage", handler(a.usage))
 			r.Method("POST", "/runs/{id}/cancel", handler(a.cancelRun))
 			r.Method("GET", "/runs/{id}/events", handler(a.events))
@@ -185,14 +198,28 @@ func (a *API) Handler() http.Handler {
 	return r
 }
 
-func headers(next http.Handler) http.Handler {
+func (a *API) headers(next http.Handler) http.Handler {
+	images := "'self' data:"
+	if u, err := url.Parse(a.MapTiles); err == nil && u.Host != "" {
+		images += " https://" + u.Host
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src "+images+"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// logPath keeps share links out of the logs, because the link is all that is needed to read a plan.
+func logPath(p string) string {
+	for _, prefix := range []string{"/api/shared/", "/shared/"} {
+		if strings.HasPrefix(p, prefix) {
+			return prefix + "[link]"
+		}
+	}
+	return p
 }
 
 func accessLog(next http.Handler) http.Handler {
@@ -200,7 +227,7 @@ func accessLog(next http.Handler) http.Handler {
 		ww, start := middleware.NewWrapResponseWriter(w, r.ProtoMajor), time.Now()
 		next.ServeHTTP(ww, r)
 		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
-			slog.Info("request", "method", r.Method, "path", r.URL.Path, "status", ww.Status(), "ms", time.Since(start).Milliseconds(), "request_id", middleware.GetReqID(r.Context()))
+			slog.Info("request", "method", r.Method, "path", logPath(r.URL.Path), "status", ww.Status(), "ms", time.Since(start).Milliseconds(), "request_id", middleware.GetReqID(r.Context()))
 		}
 	})
 }
@@ -468,6 +495,9 @@ func (a *API) static(w http.ResponseWriter, r *http.Request) {
 		}
 		http.ServeFile(w, r, p)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/shared/") {
+		w.Header().Set("X-Robots-Tag", "noindex")
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, filepath.Join(a.StaticDir, "index.html"))
