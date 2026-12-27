@@ -7,6 +7,15 @@ Go runs the product, and Python with LangGraph runs the agents.
 
 You need Docker. No API keys are needed to try it.
 
+On Windows, start Docker Desktop and run this in PowerShell from the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+docker compose up --build
+```
+
+On macOS or Linux:
+
 ```sh
 scripts/setup.sh
 docker compose up --build
