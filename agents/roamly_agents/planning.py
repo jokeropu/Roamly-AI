@@ -63,6 +63,16 @@ def problems(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> 
     return out
 
 
+def repeated(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
+    """Sights that the plan visits more than once. Eating somewhere twice is fine."""
+    places = options_by_id(results, "search_places")
+    visits = [i.option_id for d in draft.days for i in d.items if places.get(i.option_id, {}).get("category") != "food"]
+    names = sorted({places[k]["name"] for k in visits if k in places and visits.count(k) > 1})
+    if not names:
+        return []
+    return [f"visit these only once, and use other places or free time instead: {', '.join(names)}"]
+
+
 def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Draft:
     """Make a draft safe when the writer could not fix it: drop bad references, never invent."""
     flights, places = options_by_id(results, "search_flights"), options_by_id(results, "search_places")
@@ -93,9 +103,9 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
 
 
 def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> tuple[list[str], list[str]]:
-    """Mistakes that must be fixed, then budget advice that may be impossible to follow."""
+    """Mistakes that must be fixed, then advice that may be impossible to follow."""
     wrong = problems(draft, trip, results)
-    return wrong, [] if wrong else cheaper_choices(draft, trip, results, rates)
+    return wrong, [] if wrong else [*repeated(draft, results), *cheaper_choices(draft, trip, results, rates)]
 
 
 def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
