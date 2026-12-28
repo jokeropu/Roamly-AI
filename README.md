@@ -101,6 +101,32 @@ To go back to a saved copy, which replaces all current data:
 scripts/restore.sh backups/roamly-20270101-030000.dump
 ```
 
+## See what is slow
+
+Every service can report how long each step takes: the request, the wait in the queue, each agent, each model call and
+each search. To see it on your computer:
+
+```sh
+docker compose -f compose.yaml -f compose.trace.yaml up --build
+```
+
+Plan a trip, then open <http://localhost:16686>, choose the service `api` and press **Find Traces**. The `trace_id` in a
+log line finds the same trace. Traces hold names, ids and numbers, and no request text, emails or keys.
+
+A public server sends traces to any OpenTelemetry service when you set `OTEL_EXPORTER_OTLP_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_HEADERS`. Without them, tracing is off.
+
+The load test lets many people sign up, plan a trip and change it at once, on a local copy with sample data:
+
+```sh
+cd backend && go run ./cmd/loadtest -people 50
+```
+
+In December 2026, 200 people on a 4-core computer finished with no failures, and half of the plans took under 17
+seconds, mostly waiting for one of the 4 workers (`RUN_WORKERS`). Inside Render's free limits (a tenth of a core, 512 MB)
+20 people also finished with no failures, but signing up took 9 seconds and planning half a minute, so free hosting suits a demo.
+Sample mode skips the language model, and a real plan takes about a minute, so 2 workers make about 2 plans a minute.
+
 ## How it fits together
 
 | Folder | What it is |

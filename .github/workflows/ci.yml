@@ -96,13 +96,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: backend/go.mod, cache-dependency-path: backend/go.sum }
       - run: scripts/setup.sh
       - run: docker compose -f compose.yaml -f compose.prod.yaml config --quiet
         env: { DOMAIN: localhost }
       - run: docker compose up --build --detach --wait --wait-timeout 180
+      - run: curl --fail --silent --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8080/readyz
+      - run: go run ./cmd/loadtest -people 20 -over 2s -limit 3m
+        working-directory: backend
       - run: npm ci && npx playwright install --with-deps chromium
         working-directory: web
-      - run: curl --fail --silent --retry 30 --retry-all-errors --retry-delay 1 http://localhost:8080/readyz
       - run: npm run test:e2e
         working-directory: web
       - name: Score the test requests in sample mode

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
 )
 
 const maxLine = 4 << 20
@@ -80,6 +82,7 @@ func (c *Client) Execute(ctx context.Context, runID string, in Request, handle f
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-ID", runID)
+	tracing.Send(ctx, req.Header)
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
