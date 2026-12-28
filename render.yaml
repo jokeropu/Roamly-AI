@@ -13,7 +13,7 @@ services:
       - { key: MODEL_PROVIDER, value: google }
       # Everyone who signs in shares your model key. This keeps a day's use below Gemini's free limit.
       - { key: MODEL_CALLS_PER_DAY, value: "400" }
-      - { key: TRAVEL_DATA_MODE, value: sample }
+      # TRAVEL_DATA_MODE is left out on purpose: a value here would replace the one set in Render on every sync.
       # Render asks for these when it creates the service.
       - { key: DATABASE_URL, sync: false }
       - { key: GOOGLE_API_KEY, sync: false }

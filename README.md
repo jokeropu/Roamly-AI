@@ -62,7 +62,7 @@ visitor waits about a minute.
 3. At [render.com](https://render.com), choose **New > Blueprint** and pick this repository. Paste the Neon address, your Gemini key, and the Google client ID and secret when Render asks for them.
 4. When the service has an address, such as `https://roamly-abcd.onrender.com`, add `https://roamly-abcd.onrender.com/api/auth/google/callback` to the client's **Authorized redirect URIs** in Google.
 
-Travel data starts in sample mode. For real data, set `TRAVEL_DATA_MODE=live` and the travel keys under **Environment** in Render.
+Travel data starts in sample mode. For real data, set `TRAVEL_DATA_MODE=live` and the travel keys under **Environment** in Render. Set `GUEST_NATIONALITY` there too, such as `IN`, because some hotel prices depend on it.
 Neon's free plan keeps only a short history, so save a copy of anything important with `pg_dump`.
 
 ## Put it on a server
