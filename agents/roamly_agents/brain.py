@@ -314,7 +314,8 @@ class ModelBrain:
             "Say that a place is indoors only if it is a museum or its name makes that certain. When the "
             "traveller asks for a slower pace, plan fewer stops a day than before. "
             "Fit the first day around the outbound flight. "
-            "The return flight time is not known, so keep the last day light. If a result is unavailable, do "
+            "The return flight time is not known, so keep the last day light. The app adds the flight home to the last "
+            "day itself, so do not write an item for it. If a result is unavailable, do "
             "not fill in the missing facts yourself. Write no links, prices or contact details, because the app adds "
             "those from its sources. When there is a previous draft, change only what the problems call for. "
             f"{CHANGES_RULE}",
