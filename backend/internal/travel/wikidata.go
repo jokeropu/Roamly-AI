@@ -31,10 +31,11 @@ const (
 	stupa        = "Q180987"
 	lake         = "Q23397"
 	mountain     = "Q8502"
+	beach        = "Q40080"
 )
 
 var sightKinds = []string{
-	attraction, archaeology, square, park,
+	attraction, archaeology, square, park, beach,
 	"Q4989906", // monument
 	"Q5003624", // memorial
 	"Q381885",  // tomb
@@ -54,7 +55,6 @@ var sightKinds = []string{
 	"Q1107656", // garden
 	"Q43501",   // zoo
 	"Q194195",  // amusement park
-	"Q40080",   // beach
 	"Q34038",   // waterfall
 	"Q35509",   // cave
 	"Q46169",   // national park
@@ -209,6 +209,8 @@ func (l *landmark) fits(category string) bool {
 		// A town or a vanished city is not a stop in a day, unless visitors go there to see it, as in Pompeii.
 		l.is(settlement) && !l.is(attraction, worship, stupa):
 		return false
+	case category == "beaches":
+		return l.is(beach)
 	case category == "museums":
 		// Rainy days are filled with museums, so open-air ones do not count.
 		return l.is(museum, artMuseum) && !l.is(archaeology, park, square)
@@ -216,6 +218,14 @@ func (l *landmark) fits(category string) bool {
 	// Most tall buildings are offices, but the ones known all over the world are sights.
 	// Little-known lakes and mountains can be a day's walk away.
 	return l.is(sightKinds...) || l.is(skyscraper) && l.Languages >= 60 || l.is(lake, mountain) && l.Languages >= 10
+}
+
+func cutLast(s, sep string) (before, after string, ok bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
 }
 
 // places finds sights and museums by how well known they are, and everything else, or what is still missing, nearby.
@@ -226,13 +236,17 @@ func (s *Service) places(ctx context.Context, q PlaceQuery) (found[Place], error
 	}
 	city, _, _ := strings.Cut(q.Place, ",")
 	var known []Place
-	if q.Category == "sights" || q.Category == "museums" {
+	if q.Category == "sights" || q.Category == "museums" || q.Category == "beaches" {
 		if known, err = s.wikidata(ctx, p, q.Category, q.Limit); err != nil {
 			slog.Warn("sight lookup failed", "error", err)
 			known = nil
 		}
 		for i := range known {
-			known[i].Name = strings.TrimSuffix(known[i].Name, ", "+strings.TrimSpace(city))
+			// Titles can end with the city or region, such as "Se Cathedral, Goa".
+			name, region, ok := cutLast(known[i].Name, ", ")
+			if ok && (region == strings.TrimSpace(city) || strings.Contains(known[i].About, region)) {
+				known[i].Name = name
+			}
 		}
 		if len(known) == q.Limit || len(known) > 0 && s.Keys.Geoapify == "" {
 			return found[Place]{items: known, source: "Wikidata", link: "https://www.wikidata.org/"}, nil

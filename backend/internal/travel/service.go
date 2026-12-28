@@ -74,6 +74,7 @@ var (
 		"museums":       "entertainment.museum,entertainment.culture.gallery",
 		"food":          "catering.restaurant,catering.cafe",
 		"nature":        "natural,leisure.park",
+		"beaches":       "beach",
 		"shopping":      "commercial.marketplace,commercial.shopping_mall",
 		"entertainment": "entertainment",
 	}
@@ -139,6 +140,8 @@ func answer[T any](ctx context.Context, s *Service, name string, query any, ttl 
 			res.Reason = string(u)
 		} else if errors.As(err, &status) {
 			res.Reason = source + status.meaning()
+		} else if errors.Is(err, errUnreadable) {
+			res.Reason = source + " sent an answer that Roamly could not read"
 		}
 		slog.Warn("provider call failed", "tool", name, "error", err)
 		return res
