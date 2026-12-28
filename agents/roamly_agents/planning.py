@@ -1,6 +1,7 @@
 """Plain-code checks and assembly. Nothing here calls a model."""
 
 import datetime as dt
+import math
 import re
 from typing import Any
 
@@ -8,6 +9,9 @@ from .budget import Rates, cheaper_choices, hotel_cost, work_out
 from .guard import remove_unsafe, unsafe_parts
 from .models import Day, Draft, TripRequest
 from .options import options_by_id
+
+# A trip across a city by car or public transport, in km/h, and a distance in km that is easy to walk.
+CITY_SPEED, WALK = 25, 1.5
 
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -73,6 +77,39 @@ def repeated(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
     return [f"visit these only once, and use other places or free time instead: {', '.join(names)}"]
 
 
+def kilometres(a: dict[str, Any], b: dict[str, Any]) -> float:
+    lat = math.radians((a["lat"] + b["lat"]) / 2)
+    return math.hypot(a["lat"] - b["lat"], (a["lon"] - b["lon"]) * math.cos(lat)) * 111.2
+
+
+def minutes(time: str) -> int:
+    return int(time[:2]) * 60 + int(time[3:])
+
+
+def too_far(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
+    """Stops that leave too little time to get from one to the next."""
+    places = {k: p for k, p in options_by_id(results, "search_places").items() if p.get("lat") and p.get("lon")}
+    out = []
+    for day in draft.days:
+        before, free = None, 0
+        for it in day.items:
+            if it.option_id not in places:
+                if it.kind != "transport":
+                    free -= minutes(it.end) - minutes(it.start)
+                continue
+            if before:
+                a, b = places[before.option_id], places[it.option_id]
+                far = kilometres(a, b)
+                need = math.ceil(far / CITY_SPEED * 12) * 5
+                if far > WALK and minutes(it.start) - minutes(before.end) + free < need:
+                    out.append(
+                        f"{day.date}: '{before.title}' and '{it.title}' are about {far:.0f} km apart. Leave at least "
+                        f"{need} minutes between them, or use something closer, such as 'Lunch nearby' without a place"
+                    )
+            before, free = it, 0
+    return out
+
+
 def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Draft:
     """Make a draft safe when the writer could not fix it: drop bad references, never invent."""
     flights, places = options_by_id(results, "search_flights"), options_by_id(results, "search_places")
@@ -105,7 +142,11 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
 def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> tuple[list[str], list[str]]:
     """Mistakes that must be fixed, then advice that may be impossible to follow."""
     wrong = problems(draft, trip, results)
-    return wrong, [] if wrong else [*repeated(draft, results), *cheaper_choices(draft, trip, results, rates)]
+    return wrong, [] if wrong else [
+        *repeated(draft, results),
+        *too_far(draft, results),
+        *cheaper_choices(draft, trip, results, rates),
+    ]
 
 
 def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:

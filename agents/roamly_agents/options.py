@@ -28,7 +28,7 @@ BRIEF = {
         "pay_at_hotel",
         "currency",
     ),
-    "search_places": ("id", "name", "category", "address", "about", "diet"),
+    "search_places": ("id", "name", "category", "address", "about", "diet", "lat", "lon"),
     "search_web": ("id", "title", "excerpt"),
     "get_weather": ("date", "kind", "min_c", "max_c", "rain_chance", "rain_mm"),
 }
@@ -49,4 +49,9 @@ def brief(result: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"tool": result["tool"], "status": result["status"]}
     if result.get("reason"):
         out["reason"] = result["reason"]
-    return out | {"items": [{k: i[k] for k in keep if k in i} for i in result["items"]]}
+    items = [{k: i[k] for k in keep if k in i} for i in result["items"]]
+    for i in items:
+        for k in ("lat", "lon"):
+            if k in i:
+                i[k] = round(i[k], 3)  # about 100 metres, enough to group stops
+    return out | {"items": items}
