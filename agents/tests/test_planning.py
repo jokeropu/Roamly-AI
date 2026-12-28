@@ -8,6 +8,7 @@ from roamly_agents.planning import (
     clashes,
     early_check_in,
     faults,
+    free_repeats,
     idle_morning,
     left_out,
     lost_hours,
@@ -21,6 +22,7 @@ from roamly_agents.planning import (
     shut,
     split_sights,
     too_far,
+    wet_days,
 )
 
 from .conftest import TODAY, FakeTools
@@ -427,3 +429,55 @@ def test_a_first_morning_of_waiting_is_sent_back():
     assert len(found(bags, lunch, room, late, interests=["good restaurants"])) == 1
     assert found(item("06:00", "09:00", kind="rest"), item("09:00", "11:00", option_id="p"), lunch, room) == []
     assert found(item("13:00", "14:00", kind="rest"), late) == []
+
+
+def test_a_second_visit_becomes_free_time():
+    rows = [
+        {"id": "a", "name": "Tower", "category": "sights"},
+        {"id": "b", "name": "Cafe", "category": "food"},
+    ]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def after(change: str = "") -> list[str]:
+        visits = [item(f"{h}:00", f"{h}:45", option_id=k) for h, k in ((10, "a"), (12, "b"), (14, "a"), (18, "b"))]
+        d = Draft(summary="", days=days(*visits))
+        free_repeats(d, TRIP.model_copy(update={"changes": [change]}), results)
+        assert repeated(d, results) == [] or change
+        return [i.title if not i.option_id else i.option_id for i in d.days[0].items]
+
+    assert after() == ["a", "b", "Free time", "b"]
+    assert after("See the tower again at night") == ["a", "b", "a", "b"]
+
+
+async def test_a_writer_that_repeats_sights_cannot_get_them_into_the_plan(harness):
+    class Repeats(SampleBrain):
+        async def write(self, *args):
+            draft = await super().write(*args)
+            for day in draft.days[1:]:
+                day.items = [i.model_copy() for i in draft.days[0].items]
+            return draft
+
+    plan = (await harness(brain=Repeats()).run())[-1]["data"]["plan"]
+    sights = [
+        i["option_id"] for d in plan["days"] for i in d["items"] if i["place"] and i["place"]["category"] != "food"
+    ]
+    assert sights and len(sights) == len(set(sights))
+
+
+def test_outdoor_sights_change_places_with_a_museum_when_rain_is_likely():
+    rows = [
+        {"id": "park", "name": "Park", "category": "sights"},
+        {"id": "museum", "name": "Museum", "category": "museums"},
+    ]
+    base = {"status": "ok", "source": "s", "checked_at": ""}
+    first, second, _ = TRIP.dates()
+
+    def found(chance: int, on_first: str) -> list[str]:
+        weather = [{"date": first, "rain_chance": chance}, {"date": second, "rain_chance": None}]
+        results = [base | {"tool": "search_places", "items": rows}, base | {"tool": "get_weather", "items": weather}]
+        d = Draft(summary="", days=days(item("10:00", "12:00", option_id=on_first)))
+        d.days[1].items = [item("10:00", "12:00", option_id="museum" if on_first == "park" else "park")]
+        return wet_days(d, results)
+
+    assert len(found(80, "park")) == 1 and first in found(80, "park")[0] and second in found(80, "park")[0]
+    assert found(20, "park") == [] and found(80, "museum") == []

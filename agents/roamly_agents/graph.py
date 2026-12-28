@@ -29,6 +29,7 @@ from .planning import (
     differences,
     early_check_in,
     faults,
+    free_repeats,
     open_meals,
     question_text,
     repair,
@@ -384,6 +385,7 @@ def build_graph(
     async def meals(state: State) -> State:
         """Code finds a restaurant next to the stop before each open meal. The writer only knows those in the centre."""
         trip, draft = TripRequest(**state["trip"]), Draft(**state["draft"])
+        free_repeats(draft, trip, state.get("results", []))
         add_dinners(draft, trip)
         used = {i.option_id for d in draft.days for i in d.items}
         found = []

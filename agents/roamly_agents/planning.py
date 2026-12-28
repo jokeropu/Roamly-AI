@@ -14,6 +14,7 @@ from .options import options_by_id
 CITY_SPEED, WALK = 25, 1.5
 # Sights this close together, in km, are often on the same grounds and share a ticket.
 SAME_GROUNDS = 0.2
+RAIN_LIKELY = 60
 ROOM_READY = "14:00"
 
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -80,6 +81,38 @@ def repeated(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
     if not names:
         return []
     return [f"visit these only once, and use other places or free time instead: {', '.join(names)}"]
+
+
+def free_repeats(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> None:
+    """Free time instead of a second visit, when the writer could not avoid one."""
+    places, seen, said = options_by_id(results, "search_places"), set(), ". ".join(trip.changes).casefold()
+    for day in draft.days:
+        for it in day.items:
+            place = places.get(it.option_id)
+            if not place or place["category"] == "food" or place["name"].casefold() in said:
+                continue
+            if it.option_id in seen:
+                it.title, it.kind, it.option_id, it.note = "Free time", "rest", "", ""
+            seen.add(it.option_id or place["id"])
+
+
+def wet_days(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
+    """Outdoor sights on a day when rain is likely, while a dry day has a museum that could change places with them."""
+    places = options_by_id(results, "search_places")
+    rain = {
+        w["date"]: w.get("rain_chance") or 0 for r in results if r["tool"] == "get_weather" for w in r.get("items", [])
+    }
+    kinds = {d.date: {places[i.option_id]["category"] for i in d.items if i.option_id in places} for d in draft.days}
+    wet = [
+        date
+        for date, found in kinds.items()
+        if rain.get(date, 0) >= RAIN_LIKELY and "museums" not in found and found & {"sights", "nature"}
+    ]
+    dry = [date for date, found in kinds.items() if rain.get(date, 0) < RAIN_LIKELY and "museums" in found]
+    return [
+        f"rain is likely on {a}, but its sights are outdoors. Swap them with the museum on {b}, if it is open then"
+        for a, b in zip(wet, dry, strict=False)
+    ]
 
 
 def kilometres(a: dict[str, Any], b: dict[str, Any]) -> float:
@@ -408,7 +441,12 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
         "Leave the bags at the hotel instead, and check in later"
         for i in early_check_in(draft)
     ]
-    stops = [*repeated(draft, results), *split_sights(draft, results), *too_far(draft, results)]
+    stops = [
+        *repeated(draft, results),
+        *wet_days(draft, results),
+        *split_sights(draft, results),
+        *too_far(draft, results),
+    ]
     return [], [
         *no_entry,
         *left_out(draft, trip, results),
