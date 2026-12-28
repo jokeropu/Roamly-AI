@@ -69,6 +69,8 @@ jobs:
         run: |
           docker network create roamly
           docker run -d --name db --network roamly -e POSTGRES_PASSWORD=x postgres:17-alpine
+          # Over TCP, because the image first starts a private server on a socket to set itself up.
+          timeout 60 sh -c 'until docker exec db pg_isready -q -h 127.0.0.1; do sleep 1; done'
           docker run -d --name roamly --network roamly --memory 512m --memory-swap 512m --cpus 0.1 -p 10000:10000 \
             -e PORT=10000 -e DATABASE_URL=postgres://postgres:x@db:5432/postgres \
             -e APP_ENV=development -e DEV_LOGIN=true -e RENDER_EXTERNAL_URL=http://localhost:10000 roamly
