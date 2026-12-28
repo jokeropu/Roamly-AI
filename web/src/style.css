@@ -258,6 +258,7 @@ blockquote { margin: 0; padding-left: 1rem; border-left: 3px solid var(--sun); o
 .steps li > span:first-child { font-weight: 600; }
 .steps li::before { content: ""; position: absolute; z-index: 1; left: 0.2rem; top: 0.25rem; width: 1rem; height: 1rem; border-radius: 50%; border: 3px solid var(--main); background: var(--card); }
 .steps li:not(:last-child)::after { content: ""; position: absolute; left: 0.62rem; top: 1.4rem; bottom: -0.15rem; border-left: 3px dotted var(--edge); }
+.steps .reason { flex-basis: 100%; }
 .steps li.done::before { background: var(--main); }
 .steps li.problem::before { background: var(--warn); border-color: var(--warn); }
 .steps li.running::before { border-color: var(--sun); animation: pulse 0.8s ease-in-out infinite alternate; }

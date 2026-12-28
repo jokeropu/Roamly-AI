@@ -1,5 +1,5 @@
-from roamly_agents.budget import cheaper_choices, currencies_to_convert, work_out
-from roamly_agents.models import Draft, TripRequest
+from roamly_agents.budget import cheaper_choices, currencies_to_convert, estimate, work_out
+from roamly_agents.models import Draft, Estimates, TripRequest
 
 RESULTS = [
     {
@@ -13,7 +13,7 @@ RESULTS = [
     },
 ]  # fmt: skip
 DRAFT = Draft(summary="", days=[], flight_id="f1", hotel_id="h1")
-RATES = {"USD": {"rate": 120.5}, "EUR": {"rate": 131.33}}
+RATES = {"USD": {"rate": 90.5}, "EUR": {"rate": 100.0}}
 
 
 def trip(**k) -> TripRequest:
@@ -21,21 +21,33 @@ def trip(**k) -> TripRequest:
 
 
 def test_total_is_the_sum_of_converted_lines():
-    t = trip(currency="BDT", budget_amount=50000)
+    t = trip(budget_amount=50000)
     assert currencies_to_convert(t, RESULTS) == ["EUR", "USD"]
     c = work_out(DRAFT, t, RESULTS, RATES)
-    assert [line["amount"] for line in c["lines"]] == [12062.05, 26305.40]
-    assert c["total"] == 38367.45 and c["left"] == 11632.55 and c["left_per_person_per_day"] == 1938.76
+    assert [line["amount"] for line in c["lines"]] == [9059.05, 20030.0]
+    assert c["currency"] == "INR" and c["total"] == 29089.05
+    assert c["left"] == 20910.95 and c["left_per_person_per_day"] == 3485.16 and "budget_note" not in c
+
+
+def test_a_budget_in_another_currency_is_converted_and_explained():
+    t = trip(currency="BDT", budget_amount=50000)
+    assert currencies_to_convert(t, RESULTS) == ["BDT", "EUR", "USD"]
+    c = work_out(DRAFT, t, RESULTS, RATES | {"BDT": {"rate": 0.76}})
+    assert c["budget"] == 38000 and c["left"] == 8910.95
+    assert c["budget_note"] == "Your budget of 50,000 BDT was converted at 1 BDT = 0.76 INR."
+    assert {"rate": 0.76} not in c["rates"]
+    c = work_out(DRAFT, t, RESULTS, RATES)
+    assert c["budget"] is None and "could not be converted" in c["budget_note"]
 
 
 def test_cost_without_a_rate_is_named_and_not_counted():
-    c = work_out(DRAFT, trip(), RESULTS, {})
+    c = work_out(DRAFT, trip(), RESULTS, {"USD": {"rate": 1}})
     assert c["total"] == 100.1 and c["lines"][1]["amount"] is None
-    assert c["missing"] == ["hotel cost, because there is no EUR to USD exchange rate"]
+    assert c["missing"] == ["hotel cost, because there is no EUR to INR exchange rate"]
 
 
 def test_no_exact_decimal_drift():
-    c = work_out(DRAFT, trip(currency="EUR"), RESULTS, {"USD": {"rate": 1}})
+    c = work_out(DRAFT, trip(), RESULTS, {"USD": {"rate": 1}, "EUR": {"rate": 1}})
     assert c["total"] == 300.4
 
 
@@ -45,8 +57,17 @@ def test_missing_options_are_listed():
 
 
 def test_cheaper_choice_only_when_over_budget_and_one_exists():
-    over = trip(currency="USD", budget_amount=200)
-    advice = cheaper_choices(DRAFT, over, RESULTS, {"EUR": {"rate": 1.1}})
+    rates = {"USD": {"rate": 1}, "EUR": {"rate": 1.1}}
+    advice = cheaper_choices(DRAFT, trip(budget_amount=200), RESULTS, rates)
     assert len(advice) == 1 and "flight_id f2" in advice[0]
-    assert cheaper_choices(DRAFT, trip(budget_amount=900), RESULTS, {"EUR": {"rate": 1.1}}) == []
+    assert cheaper_choices(DRAFT, trip(budget_amount=900), RESULTS, rates) == []
     assert cheaper_choices(DRAFT, trip(), RESULTS, {}) == []
+
+
+def test_guesses_are_added_up_apart_from_the_total():
+    guess = Estimates(food_per_day=1510, transport_per_day=300, tickets_total=3)
+    draft = DRAFT.model_copy(update={"estimates": guess})
+    lines = [{"label": "Food", "amount": 9100}, {"label": "Local transport", "amount": 1800}]
+    assert estimate(draft, trip()) == {"lines": lines, "total": 10900}  # tickets for 3 rupees are a mistake
+    assert work_out(draft, trip(), RESULTS, RATES)["total"] == work_out(DRAFT, trip(), RESULTS, RATES)["total"]
+    assert estimate(DRAFT, trip()) is None

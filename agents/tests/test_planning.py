@@ -3,7 +3,18 @@ import pytest
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import add_dinners, clashes, closed, open_meals, problems, repair, repeated, seat, too_far
+from roamly_agents.planning import (
+    add_dinners,
+    clashes,
+    closed,
+    lost_hours,
+    open_meals,
+    problems,
+    repair,
+    repeated,
+    seat,
+    too_far,
+)
 
 from .conftest import TODAY, FakeTools
 
@@ -248,3 +259,23 @@ def test_a_vegetarian_is_not_sent_to_a_seafood_restaurant():
     assert any("does not suit a vegetarian" in p for p in problems(d, trip, results))
     fixed = repair(d, trip, results).days[0].items[0]
     assert (fixed.title, fixed.option_id) == ("Lunch nearby", "")
+
+
+def test_a_flight_that_lands_earlier_for_the_same_price_is_preferred():
+    def flight(key: str, lands: str, price: float, stops: int = 0) -> dict:
+        return {"id": key, "arrive_at": f"2027-02-27 {lands}", "price": price, "stops": stops, "currency": "INR"}
+
+    rows = [
+        flight("evening", "21:55", 62702),
+        flight("morning", "09:20", 62702),
+        flight("dear", "08:00", 67742),
+        flight("stops", "07:00", 60000, stops=1),
+        flight("night", "03:00", 50000),
+        flight("unknown", "", 50000),
+    ]
+    results = [{"tool": "search_flights", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+    advice = lost_hours(Draft(summary="", days=[], flight_id="evening"), TRIP, results)
+    assert len(advice) == 1 and "flight_id morning" in advice[0]
+    assert lost_hours(Draft(summary="", days=[], flight_id="morning"), TRIP, results) == []
+    asked = TRIP.model_copy(update={"changes": ["Take the evening flight"]})
+    assert lost_hours(Draft(summary="", days=[], flight_id="evening"), asked, results) == []
