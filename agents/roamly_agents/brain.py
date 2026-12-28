@@ -354,6 +354,8 @@ class ModelBrain:
             "A lake, mountain, waterfall or national park can be a long way on foot or by road. Give it half a "
             "day or more, say in its note that the way there should be checked, and never put it on a rainy "
             "day. "
+            "Among flights with about the same price and stops, choose the one that lands earliest in the daytime, "
+            "unless the traveller wants otherwise. "
             "Fit the first day around the outbound flight, or start it at midday when there is none. "
             "The return flight time is not known, so keep the last day light. The app adds the flight home to the last "
             "day itself, so do not write an item for it. If a result is unavailable, do "

@@ -241,6 +241,40 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
     return d
 
 
+_MOMENT = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d")
+_FLIGHT_TIME = re.compile(r"\b(flights?|fly|leave|depart\w*|morning|afternoon|evening|night|overnight|late)\b", re.I)
+
+
+def lost_hours(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
+    """A flight that lands much sooner at no extra cost, unless the traveller has a wish about the flight."""
+    flights = options_by_id(results, "search_flights")
+    chosen = flights.get(draft.flight_id)
+    # A service can leave a time out or write it in another way, and then there is nothing to compare.
+    flights = {k: f for k, f in flights.items() if _MOMENT.fullmatch(f.get("arrive_at", ""))}
+    if not chosen or chosen["id"] not in flights or _FLIGHT_TIME.search(". ".join([*trip.needs, *trip.changes])):
+        return []
+
+    def lands(f: dict[str, Any]) -> dt.datetime:
+        return dt.datetime.fromisoformat(f["arrive_at"])
+
+    better = [
+        f
+        for f in flights.values()
+        if f["currency"] == chosen["currency"]
+        and f["price"] <= chosen["price"]
+        and f["stops"] <= chosen["stops"]
+        and lands(chosen) - lands(f) >= dt.timedelta(hours=3)
+        and lands(f).hour >= 6  # landing in the middle of the night wins no time
+    ]
+    if not better:
+        return []
+    best = min(better, key=lands)
+    return [
+        f"use flight_id {best['id']}, which lands at {best['arrive_at']} instead of {chosen['arrive_at']} and costs no "
+        "more. Plan the first day around it"
+    ]
+
+
 def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> tuple[list[str], list[str]]:
     """Mistakes that must be fixed, then advice that may be impossible to follow."""
     if wrong := problems(draft, trip, results):
@@ -250,7 +284,7 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
         for date, it, weekday in closed(draft, results)
     ]
     stops = [*repeated(draft, results), *too_far(draft, results)]
-    return [], [*shut, *stops, *cheaper_choices(draft, trip, results, rates)]
+    return [], [*shut, *stops, *(cheaper_choices(draft, trip, results, rates) or lost_hours(draft, trip, results))]
 
 
 def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
