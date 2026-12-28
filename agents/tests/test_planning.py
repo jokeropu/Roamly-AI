@@ -8,6 +8,7 @@ from roamly_agents.planning import (
     clashes,
     early_check_in,
     faults,
+    idle_morning,
     left_out,
     lost_hours,
     no_lunch,
@@ -190,6 +191,7 @@ def test_a_missing_dinner_is_added_except_on_the_last_day():
 
     assert dinners(item("16:00", "20:00")) == [["20:15-21:45"], ["19:00-20:30"], []]
     assert dinners(item("18:00", "19:00", kind="meal"))[0] == ["18:00-19:00"]
+    assert dinners(item("16:50", "18:00", kind="meal"), item("18:00", "19:00"))[0] == ["16:50-18:00"]
     assert dinners(item("20:00", "23:00", kind="flight"))[0] == []
     assert dinners(item("16:00", "18:00"), change="No dinners please") == [[], [], []]
 
@@ -409,3 +411,19 @@ def test_a_plan_without_the_market_that_was_asked_for_is_sent_back():
     assert len(found("a")) == 1 and "Sampeng Lane Market (b)" in found("a")[0] and "(c)" not in found("a")[0]
     assert found("b") == [] and found("a", likes="temples") == [] and found("a", change="Skip the markets") == []
     assert found("a", rows=[]) == []
+
+
+def test_a_first_morning_of_waiting_is_sent_back():
+    rows = [{"id": "p", "name": "Palace", "category": "sights"}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def found(*items: Item, **k: list[str]) -> list[str]:
+        return idle_morning(Draft(summary="", days=days(*items)), TRIP.model_copy(update=k), results)
+
+    bags, lunch = item("06:00", "11:00", kind="rest"), item("11:00", "12:30", kind="meal")
+    room, late = item("12:30", "14:00", kind="rest"), item("15:20", "16:50", option_id="p")
+    assert len(found(bags, lunch, room, late)) == 1
+    assert found(bags, lunch, room, late, needs=["a slow pace"]) == []
+    assert len(found(bags, lunch, room, late, interests=["good restaurants"])) == 1
+    assert found(item("06:00", "09:00", kind="rest"), item("09:00", "11:00", option_id="p"), lunch, room) == []
+    assert found(item("13:00", "14:00", kind="rest"), late) == []
