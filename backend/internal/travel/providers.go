@@ -245,14 +245,17 @@ func (s *Service) locate(ctx context.Context, place string, near Near) (point, e
 	}
 	if err != nil {
 		slog.Warn("place lookup failed", "error", err)
-		if guess != nil {
-			return *guess, nil // the services are down, so there is nothing better
-		}
-		return point{}, unavailable("the service that finds a city on the map did not answer")
 	}
 	// The rough position can be wrong, but an exact name in the right country is not likely to be.
 	if p, ok := pick(found, name, country, nil); ok && country != "" {
 		return p, nil
+	}
+	// Some well-known places are listed under another name only, such as Panaji under Panjim.
+	if guess != nil {
+		return *guess, nil
+	}
+	if err != nil {
+		return point{}, unavailable("the service that finds a city on the map did not answer")
 	}
 	return point{}, unavailable("the place could not be found on the map")
 }

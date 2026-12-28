@@ -65,7 +65,10 @@ func TestLocateDoesNotTakeAnotherTownWithTheSameName(t *testing.T) {
 		t.Errorf("Panaji without a rough position: %v %v", p, err)
 	}
 	second = `{}`
-	if p, err := s.locate(ctx, "Panaji, India", Near{15.5, 73.8}); err == nil {
+	if p, err := s.locate(ctx, "Panaji, India", Near{15.4, 73.8}); err != nil || p.Lat != 15.4 {
+		t.Errorf("the rough position was not used: %v %v", p, err)
+	}
+	if p, err := s.locate(ctx, "Panaji, India", Near{}); err == nil {
 		t.Errorf("another town was used for Panaji: %v", p)
 	}
 	reply = manali
