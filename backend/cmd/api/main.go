@@ -19,6 +19,7 @@ import (
 	"github.com/jokeropu/roamly-ai/backend/internal/config"
 	"github.com/jokeropu/roamly-ai/backend/internal/db"
 	"github.com/jokeropu/roamly-ai/backend/internal/httpapi"
+	"github.com/jokeropu/roamly-ai/backend/internal/mail"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
 )
@@ -67,7 +68,17 @@ func run() error {
 	hub := runs.NewHub()
 	go hub.Listen(ctx, pool)
 
+	var sender mail.Sender
+	switch {
+	case cfg.BrevoKey != "" && cfg.MailFrom != "":
+		sender = &mail.Brevo{Key: cfg.BrevoKey, From: cfg.MailFrom, HTTP: &http.Client{}}
+	case cfg.DevLogin:
+		sender = &mail.Box{}
+	default:
+		slog.Warn("no emails can be sent, so people cannot confirm their address or reset a password: set BREVO_API_KEY and MAIL_FROM")
+	}
 	api := &httpapi.API{
+		Mail: sender, PublicURL: cfg.PublicURL, IPHeader: cfg.IPHeader, UnconfirmedRuns: cfg.UnconfirmedRuns,
 		Store: st, Queue: runs.Queue{Client: jobs, ForgetAfter: time.Minute}, Hub: hub,
 		DevLogin: cfg.DevLogin, Limits: store.Limits{Runs: cfg.RunsPerDay, ModelCalls: cfg.ModelCallsPerUser, AllModelCalls: cfg.ModelCallsPerDay}, StaticDir: cfg.StaticDir, MapTiles: cfg.MapTiles, MapCredit: cfg.MapCredit, Done: ctx.Done(),
 		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,

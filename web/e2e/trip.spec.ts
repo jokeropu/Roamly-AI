@@ -3,9 +3,9 @@ import { expect, type Page, test } from "@playwright/test";
 const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 async function signIn(page: Page) {
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByLabel("Email (local testing only)").fill(`e2e-${crypto.randomUUID()}@example.com`);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in without a password" }).click();
   await expect(page.getByRole("heading", { name: "Where to next?" })).toBeVisible();
 }
 
@@ -85,6 +85,7 @@ test("a plan is changed twice, an earlier version is opened, and one is approved
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole("link", { name: "All trips" }).click();
   await expect(page.getByRole("link", { name: /4 days in Tokyo.*Approved/ })).toBeVisible();
+  await page.getByRole("link", { name: "New trip" }).click();
   await expect(page.getByText("3 of 20 plans and changes used")).toBeVisible();
 });
 
@@ -102,12 +103,13 @@ test("a change that is not about the trip leaves the plan alone", async ({ page 
 
 test("preferences fill a gap, and a shared link works without an account", async ({ page, browser }) => {
   await signIn(page);
-  await page.getByRole("link", { name: "Preferences" }).click();
+  await page.getByRole("button", { name: "Your account" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Home city").fill("Dhaka");
   await page.getByLabel("Pace").selectOption("Slow");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save preferences" }).click();
   await expect(page.getByRole("status")).toHaveText("Saved.");
-  await page.getByRole("link", { name: "All trips" }).click();
+  await page.getByRole("link", { name: "New trip" }).click();
   await page.getByLabel("Where to next?").fill(`3 days in Tokyo starting ${date(30)} with a budget of $4321`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
   await expect(page.getByText("You leave from Dhaka, your saved home city.")).toBeVisible();
@@ -164,5 +166,5 @@ test("each day has a map, and printing leaves the controls out", async ({ page }
 
   await page.emulateMedia({ media: "print" });
   await expect(page.locator(".day")).toHaveCount(2);
-  for (const hidden of [".map", ".take", ".decide", ".bar"]) await expect(page.locator(hidden)).toBeHidden();
+  for (const hidden of [".map", ".parts", ".take", ".decide", ".bar"]) await expect(page.locator(hidden)).toBeHidden();
 });

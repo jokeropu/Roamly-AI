@@ -21,6 +21,7 @@ import (
 
 	"github.com/jokeropu/roamly-ai/backend/internal/auth"
 	"github.com/jokeropu/roamly-ai/backend/internal/guard"
+	"github.com/jokeropu/roamly-ai/backend/internal/mail"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
 )
@@ -44,7 +45,12 @@ type API struct {
 	StaticDir string
 	MapTiles  string
 	MapCredit string
-	Done      <-chan struct{} // closed at shutdown, so open event streams end
+	Mail      mail.Sender // nil when no mail service is set up
+	PublicURL string      // start of the links in emails
+	IPHeader  string      // header in which the proxy puts the visitor's address, or empty without a proxy
+	// UnconfirmedRuns is the daily number of plans for a person who has not confirmed their email.
+	UnconfirmedRuns int
+	Done            <-chan struct{} // closed at shutdown, so open event streams end
 }
 
 type apiError struct {
@@ -143,7 +149,7 @@ func (a *API) Handler() http.Handler {
 		// Blocks state-changing requests that another website sends from the user's browser.
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Get("/auth/options", func(w http.ResponseWriter, _ *http.Request) {
-			reply(w, 200, map[string]bool{"google": a.Auth.GoogleEnabled(), "dev": a.DevLogin})
+			reply(w, 200, map[string]bool{"google": a.Auth.GoogleEnabled(), "dev": a.DevLogin, "email": a.Mail != nil})
 		})
 		r.Get("/map", func(w http.ResponseWriter, _ *http.Request) {
 			reply(w, 200, map[string]string{"tiles": a.MapTiles, "credit": a.MapCredit})
@@ -154,7 +160,7 @@ func (a *API) Handler() http.Handler {
 			r.Get("/auth/google/callback", func(w http.ResponseWriter, r *http.Request) {
 				if err := a.Auth.FinishGoogle(w, r); err != nil {
 					slog.Warn("sign-in failed", "error", err)
-					http.Redirect(w, r, "/?login=failed", http.StatusFound)
+					http.Redirect(w, r, "/login?failed=google", http.StatusFound)
 					return
 				}
 				http.Redirect(w, r, "/", http.StatusFound)
@@ -162,17 +168,16 @@ func (a *API) Handler() http.Handler {
 		}
 		if a.DevLogin {
 			r.Method("POST", "/auth/dev", handler(a.devLogin))
-		}
-		r.Method("POST", "/auth/logout", handler(func(w http.ResponseWriter, r *http.Request) error {
-			if err := a.Auth.SignOut(w, r); err != nil {
-				return err
+			if box, ok := a.Mail.(*mail.Box); ok {
+				r.Get("/dev/mail", a.devMail(box))
 			}
-			w.WriteHeader(http.StatusNoContent)
-			return nil
-		}))
+		}
+		r.Method("POST", "/auth/logout", handler(a.endSession))
+		a.accountRoutes(r)
 		r.Group(func(r chi.Router) {
 			r.Use(a.signedIn)
 			r.Get("/me", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, auth.UserFrom(r.Context())) })
+			a.ownAccountRoutes(r)
 			r.Method("GET", "/trips", handler(a.listTrips))
 			r.Method("POST", "/trips", handler(a.createTrip))
 			r.Method("GET", "/trips/{id}", handler(a.getTrip))
@@ -260,7 +265,11 @@ func (a *API) devLogin(w http.ResponseWriter, r *http.Request) error {
 	if !strings.Contains(email, "@") {
 		return bad("Enter a valid email.")
 	}
-	if err := a.Auth.SignIn(w, r, "dev:"+email, email, strings.Split(email, "@")[0]); err != nil {
+	u, err := a.Store.DevUser(r.Context(), email, strings.Split(email, "@")[0])
+	if err != nil {
+		return err
+	}
+	if err := a.Auth.SignIn(w, r, u); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -291,7 +300,8 @@ func (a *API) createTrip(w http.ResponseWriter, r *http.Request) error {
 	if len(title) > 60 {
 		title = append(title[:59], '…')
 	}
-	trip, run, err := a.Store.CreateTrip(r.Context(), auth.UserFrom(r.Context()).ID, string(title), req, a.Limits, a.Queue.Enqueue("", ""))
+	user := auth.UserFrom(r.Context())
+	trip, run, err := a.Store.CreateTrip(r.Context(), user.ID, string(title), req, a.limits(user), a.Queue.Enqueue("", ""))
 	if err != nil {
 		return err
 	}
@@ -374,7 +384,8 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) error {
 	if err := read(w, r, &in); err != nil {
 		return err
 	}
-	user := auth.UserFrom(r.Context()).ID
+	u := auth.UserFrom(r.Context())
+	user := u.ID
 	switch in.Action {
 	case "approve":
 		if err := a.Store.Approve(r.Context(), user, pid); err != nil {
@@ -387,7 +398,7 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		run, err := a.Store.Revise(r.Context(), user, pid, change, a.Limits, a.Queue.Enqueue("", ""))
+		run, err := a.Store.Revise(r.Context(), user, pid, change, a.limits(u), a.Queue.Enqueue("", ""))
 		if err != nil {
 			return err
 		}
@@ -398,11 +409,13 @@ func (a *API) decide(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) usage(w http.ResponseWriter, r *http.Request) error {
-	runs, calls, err := a.Store.Usage(r.Context(), auth.UserFrom(r.Context()).ID)
+	u := auth.UserFrom(r.Context())
+	l := a.limits(u)
+	runs, calls, err := a.Store.Usage(r.Context(), u.ID)
 	if err != nil {
 		return err
 	}
-	reply(w, 200, map[string]any{"plans": runs, "plans_limit": a.Limits.Runs, "limited": runs >= a.Limits.Runs || calls >= a.Limits.ModelCalls})
+	reply(w, 200, map[string]any{"plans": runs, "plans_limit": l.Runs, "limited": runs >= l.Runs || calls >= l.ModelCalls})
 	return nil
 }
 
