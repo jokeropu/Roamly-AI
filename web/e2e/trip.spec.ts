@@ -21,10 +21,17 @@ test("a request becomes a saved plan that survives a reload", async ({ page }) =
   await expect(page.getByRole("note")).toContainText("sample data");
   await expect(page.locator(".day")).toHaveCount(3);
   await expect(page.getByRole("heading", { name: "Hotel", exact: true })).toBeVisible();
-  const amounts = (await page.locator(".costs td").allTextContents()).map((t) => Math.round(Number(t.replace(/[^\d.]/g, "")) * 100));
+  const amounts = (await page.locator(".costs:not(.estimate) td").allTextContents()).map((t) => Math.round(Number(t.replace(/[^\d.]/g, "")) * 100));
   expect(amounts).toHaveLength(4);
   expect(amounts[0]! + amounts[1]!).toBe(amounts[2]);
-  expect(amounts[2]! + amounts[3]!).toBe(500_000);
+  const budget = Number((await page.getByText(/^Left from your ₹/).textContent())!.replace(/[^\d]/g, ""));
+  expect(Math.abs(amounts[2]! + amounts[3]! - budget * 100)).toBeLessThanOrEqual(50);
+  await expect(page.getByText("Your budget of 5,000 USD was converted")).toBeVisible();
+  await expect(page.locator(".estimate")).toContainText("Foodabout ₹4,500");
+  await expect(page.locator(".estimate")).toContainText("Whole tripabout ₹");
+  await expect(page.getByText("The supervisor agent chose these specialists: flights, hotels, weather, places.")).toBeVisible();
+  await page.getByText(/other hotels?$/).click();
+  for (const shown of await page.locator(".stub strong").allTextContents()) expect(shown).toMatch(/^₹/);
   await page.reload();
   await expect(page.locator(".day")).toHaveCount(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -125,7 +132,7 @@ test("preferences fill a gap, and a shared link works without an account", async
   await guest.goto(link);
   await expect(guest.locator(".day")).toHaveCount(3);
   await expect(guest.getByRole("button")).toHaveCount(0);
-  await expect(guest.getByText("4,321")).toHaveCount(0);
+  await expect(guest.getByText(/4,321|budget/i)).toHaveCount(0);
   await expect(guest.getByText("Dhaka")).toHaveCount(0);
   expect(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 

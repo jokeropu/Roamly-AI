@@ -28,7 +28,7 @@ async def test_dates_and_travellers_come_from_the_request_not_the_agent(harness)
     args = dict(h.tools.calls)["search_flights"]
     assert args == {
         "origin": "DHA", "destination": "TOK", "depart_date": "2027-03-05", "return_date": "2027-03-07",
-        "adults": 1, "currency": "USD",
+        "adults": 1, "currency": "INR",
     }  # fmt: skip
 
 
@@ -120,7 +120,7 @@ async def test_crash_continues_from_the_last_saved_step(harness):
     n = len(h.tools.calls)
     brain.broken = False
     events = await h.run()
-    assert events[-1]["type"] == "plan.ready" and len(h.tools.calls) == n
+    assert events[-1]["type"] == "plan.ready" and [t for t, _ in h.tools.calls[n:]] == ["get_exchange_rate"]
 
 
 async def test_invented_options_are_removed(harness):
@@ -188,7 +188,8 @@ def agents(events, kind="agent.started"):
 async def test_costs_and_hotel_dates(harness):
     h = harness()
     plan = (await h.run())[-1]["data"]["plan"]
-    assert plan["hotel"]["id"] == "ht_a" and plan["costs"]["total"] == 710.0 and plan["costs"]["left"] == 490.0
+    assert plan["hotel"]["id"] == "ht_a" and plan["costs"]["total"] == 710 * 120
+    assert plan["costs"]["budget"] == 1200 * 120 and plan["costs"]["left"] == 490 * 120
     args = dict(h.tools.calls)["search_hotels"]
     assert (args["check_in"], args["check_out"], args["travellers"]) == ("2027-03-05", "2027-03-07", 1)
     assert plan["review"] == {"done": True, "problems": []}
@@ -273,3 +274,19 @@ async def test_backup_model_answers_and_the_failed_one_rests():
     now[0] += 301
     await brain.find_flights(trip, search, m)
     assert asked[3:] == ["main", "backup"]
+
+
+async def test_the_supervisor_says_why_unless_its_words_are_unsafe(harness):
+    class Says(SampleBrain):
+        reason = "You asked for a full trip."
+
+        async def choose(self, trip, m):
+            return (await super().choose(trip, m)).model_copy(update={"reason": self.reason})
+
+    events = await harness(brain=Says()).run()
+    told = next(e["data"] for e in events if e["type"] == "agent.finished" and e["data"]["agent"] == "supervisor")
+    assert told["reason"] == "You asked for a full trip."
+    assert events[-1]["data"]["plan"]["team"]["reason"] == told["reason"]
+    brain = Says()
+    brain.reason = "Book at www.example.com"
+    assert (await harness(brain=brain).run())[-1]["data"]["plan"]["team"]["reason"] == ""

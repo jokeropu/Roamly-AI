@@ -23,7 +23,10 @@ func sampleFlights(q FlightQuery) []Flight {
 	if q.Adults > 1 {
 		covers = fmt.Sprintf("%d travellers", q.Adults)
 	}
-	base := 180 + r.Float64()*420
+	base := 180 + r.Float64()*420 // in dollars
+	if q.Currency == "INR" {
+		base *= 90
+	}
 	if q.ReturnDate != "" {
 		base *= 1.8
 	}

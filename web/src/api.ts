@@ -49,12 +49,15 @@ export type Hotel = {
 };
 export type Costs = {
   currency: string;
-  lines: { kind: string; label: string; amount: number | null; original: { amount: number; currency: string } | null }[];
+  lines: { kind: string; label: string; amount: number | null }[];
   total: number;
   missing: string[];
   not_counted: string;
   rates: { from: string; to: string; rate: number; date: string }[];
   budget: number | null;
+  budget_note?: string;
+  // The writer's guesses, which are not in the total.
+  estimate?: { lines: { label: string; amount: number }[]; total: number } | null;
   left?: number;
   left_per_person_per_day?: number;
 };
@@ -92,6 +95,7 @@ export type Plan = {
   change?: string;
   differences?: string[];
   sample: boolean;
+  team?: { agents: string[]; reason: string } | null;
 };
 export type PlanVersion = { id: string; version: number; plan: Plan; created_at: string };
 export type VersionInfo = { id: string; version: number; change: string | null; created_at: string };
@@ -103,7 +107,7 @@ export type Usage = { plans: number; plans_limit: number; limited: boolean };
 export type RunEvent = {
   seq: number;
   type: string;
-  data: { agent?: string; label?: string; summary?: string; ok?: boolean };
+  data: { agent?: string; label?: string; summary?: string; reason?: string; ok?: boolean };
 };
 
 export class ApiError extends Error {

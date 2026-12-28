@@ -10,7 +10,7 @@ const CREW = [
   ["Checks the weather", "from the forecast, or last year when it is too early for one."],
   ["Finds places to see and eat", "that exist and are near each other."],
   ["Writes the days", "around your arrival, meals and opening days."],
-  ["Adds up the costs", "in your currency and against your budget."],
+  ["Adds up the costs", "in rupees and against your budget."],
   ["Reviews the plan", "and says what is worth checking."],
 ] as const;
 
