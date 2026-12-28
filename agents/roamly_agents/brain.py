@@ -324,7 +324,9 @@ class ModelBrain:
             "closed on the same day every week, and a weekend market is closed on the other days. Palaces, temples "
             "and museums often stop letting visitors in well before the evening. List each place that is closed to "
             "visitors for a whole weekday or that has fixed hours, with its ID, those weekdays, the time it opens and "
-            "the time of the last entry. Leave out whatever you are not sure of, and leave out a place that is "
+            "the time of the last entry. Some well-known sights, such as former palaces, have been shut to visitors "
+            "for years although old guides still describe them. Mark those with no_visitors. "
+            "Leave out whatever you are not sure of, and leave out a place that is "
             "always open.",
             json.dumps({"city": trip.place, "places": places}, ensure_ascii=False),
             m,

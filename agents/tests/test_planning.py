@@ -219,6 +219,16 @@ async def test_a_closed_place_is_moved_or_marked(harness):
     assert plan["days"][0]["items"][2]["note"] == "Usually closed to new visitors after 13:00, so check before you go."
 
 
+async def test_a_sight_that_is_shut_for_years_is_never_offered(harness):
+    class Shut(SampleBrain):
+        async def opening_hours(self, trip, places, m):
+            return [PlaceHours(id="pl_sights0", no_visitors=True)]
+
+    plan = (await harness(brain=Shut()).run())[-1]["data"]["plan"]
+    used = {i["option_id"] for d in plan["days"] for i in d["items"]}
+    assert "pl_sights0" not in used and "pl_sights1" in used
+
+
 async def test_a_plan_is_made_when_opening_hours_are_unknown(harness):
     class Fails(SampleBrain):
         async def opening_hours(self, *_):

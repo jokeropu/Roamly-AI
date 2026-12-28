@@ -213,12 +213,17 @@ class PlaceHours(BaseModel):
     last_entry: str = Field(
         "", description="HH:MM after which visitors are usually not let in, or empty when you are not sure"
     )
+    no_visitors: bool = Field(
+        False, description="True when it has been shut to visitors for a long time, such as for years of renovation"
+    )
 
 
 class OpeningHours(BaseModel):
     """When places usually let visitors in."""
 
-    places: list[PlaceHours] = Field(description="Only places with a closing day or hours that you are sure of")
+    places: list[PlaceHours] = Field(
+        description="Only places with a closing day, hours or a long closure that you are sure of"
+    )
 
 
 class Review(BaseModel):
