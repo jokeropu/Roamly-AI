@@ -2,19 +2,21 @@ import pytest
 
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
-from roamly_agents.models import Day, Draft, Item, TripRequest
+from roamly_agents.models import Day, Draft, Item, PlaceHours, TripRequest
 from roamly_agents.planning import (
     add_dinners,
     clashes,
-    closed,
     early_check_in,
     faults,
     lost_hours,
+    no_lunch,
+    open_days,
     open_meals,
     problems,
     repair,
     repeated,
     seat,
+    shut,
     split_sights,
     too_far,
 )
@@ -194,9 +196,12 @@ async def test_a_closed_place_is_moved_or_marked(harness):
     asked = []
 
     class Closed(SampleBrain):
-        async def closing_days(self, trip, places, m):
+        async def opening_hours(self, trip, places, m):
             asked.append([p["id"] for p in places])
-            return {"pl_sights0": ["Friday"]}
+            return [
+                PlaceHours(id="pl_sights0", closed_on=["Friday"]),
+                PlaceHours(id="pl_sights1", last_entry="13:00", opens="08:30"),
+            ]
 
         async def write(self, trip, results, previous, faults, m):
             self.told = faults
@@ -205,14 +210,16 @@ async def test_a_closed_place_is_moved_or_marked(harness):
     brain = Closed()  # the first day of the trip, 5 March 2027, is a Friday
     plan = (await harness(brain=brain).run())[-1]["data"]["plan"]
     assert "pl_sights0" in asked[0] and not any("food" in i for i in asked[0])
-    assert "is a Friday, when 'P0' is usually closed" in brain.told[0]
+    assert "'P0' at 09:30 is usually closed on Fridays" in brain.told[0]
+    assert "'P1' at 14:30 is usually closed to new visitors after 13:00" in brain.told[1]
     # This writer never listens, so the traveller is told instead.
     assert plan["days"][0]["items"][0]["note"] == "Usually closed on Fridays, so check before you go."
+    assert plan["days"][0]["items"][2]["note"] == "Usually closed to new visitors after 13:00, so check before you go."
 
 
-async def test_a_plan_is_made_when_closing_days_are_unknown(harness):
+async def test_a_plan_is_made_when_opening_hours_are_unknown(harness):
     class Fails(SampleBrain):
-        async def closing_days(self, *_):
+        async def opening_hours(self, *_):
             raise RuntimeError("busy")
 
     plan = (await harness(brain=Fails()).run())[-1]["data"]["plan"]
@@ -226,7 +233,7 @@ def test_the_first_meal_is_near_the_hotel():
     dinner.title = "Dinner nearby"
     d = Draft(summary="", hotel_id="h", days=days(dinner))
     assert open_meals(d, [base | {"tool": "search_hotels", "items": [hotel]}])[0][1]["name"] == "Inn"
-    assert open_meals(d, []) == [] and closed(d, []) == []
+    assert open_meals(d, []) == [] and shut(d, []) == []
 
 
 @pytest.mark.parametrize(
@@ -331,3 +338,45 @@ async def test_an_early_check_in_that_stays_gets_a_note(harness):
 
     plan = (await harness(brain=Early()).run())[-1]["data"]["plan"]
     assert plan["days"][0]["items"][0]["note"].startswith("Rooms are usually ready from about 14:00")
+
+
+def test_a_market_is_only_visited_on_the_days_in_its_name():
+    assert open_days("Chatuchak Weekend Market") == ["Weekend", "Saturday", "Sunday"]
+    assert open_days("Saturday and Sunday Bazaar") == ["Saturday", "Sunday"]
+    assert open_days("Friday Mosque") == open_days("Grand Bazaar") == []
+    rows = [{"id": "m", "name": "Sunday Market", "category": "markets"}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+    visit = item("10:00", "11:00", option_id="m")
+    first_day = shut(Draft(summary="", days=days(visit)), results)  # a Saturday
+    assert [why for _, _, why in first_day] == ["closed on Saturdays"]
+
+
+@pytest.mark.parametrize(
+    ("hours", "start", "why"),
+    [
+        ({"opens": "08:30", "last_entry": "15:30"}, "16:00", "closed to new visitors after 15:30"),
+        ({"opens": "08:30", "last_entry": "15:30"}, "15:30", None),
+        ({"opens": "17:00", "last_entry": "00:30"}, "20:00", None),
+        ({"opens": "17:00"}, "10:00", "closed until 17:00"),
+        ({"opens": "early", "last_entry": "3 PM"}, "16:00", None),
+    ],
+)
+def test_visits_outside_opening_hours_are_found(hours, start, why):
+    rows = [{"id": "p", "name": "Palace", "category": "sights", **hours}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+    found = shut(Draft(summary="", days=days(item(start, "22:00", option_id="p"))), results)
+    assert [w for _, _, w in found] == ([why] if why else [])
+
+
+def test_a_day_of_sights_without_lunch_is_sent_back():
+    rows = [{"id": "p", "name": "Palace", "category": "sights"}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def found(*items: Item, change: str = "") -> list[str]:
+        trip = TRIP.model_copy(update={"changes": [change]})
+        return no_lunch(Draft(summary="", days=days(*items)), trip, results)
+
+    rest, sight = item("06:00", "14:00", kind="rest"), item("15:00", "17:00", option_id="p")
+    lunch = item("12:00", "13:00", kind="meal")
+    assert len(found(rest, sight)) == 1 and found(lunch, sight) == [] and found(sight) == []
+    assert found(rest, sight, change="No restaurants please") == []

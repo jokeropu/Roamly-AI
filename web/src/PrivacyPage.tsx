@@ -22,7 +22,7 @@ export function PrivacyPage() {
         <h2>Who else sees it</h2>
         <ul>
           <li>The text of your request, answers and travel preferences goes to the AI model that writes the plan. The model's provider may be Google, which can use text sent through its free service to improve its products. Leave out anything private.</li>
-          <li>The cities, dates, number of travellers and budget currency go to the services that Roamly searches, as far as each one needs them: SerpApi for flights, Nuitee for hotels, Geoapify and Wikidata for places, Open-Meteo and NASA for weather, and Frankfurter for exchange rates. Tavily gets a web search that the AI model writes for your trip. None of them gets your name or email.</li>
+          <li>The cities, dates, number of travellers and currencies go to the services that Roamly searches, as far as each one needs them: SerpApi for flights, Nuitee for hotels, Geoapify and Wikidata for places, Open-Meteo and NASA for weather, and Frankfurter for exchange rates. Tavily gets a web search that the AI model writes for your trip. None of them gets your name or email.</li>
           <li>Map pictures come from a map service, normally OpenStreetMap, which sees your network address when you open a plan with a map.</li>
           <li>If Roamly emails you, Brevo delivers it and sees your address.</li>
           <li>The companies that host the website and its database store the data for Roamly. On the public website these are Render and Neon.</li>

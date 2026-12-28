@@ -171,12 +171,15 @@ class Tip(BaseModel):
 
 class Ticket(BaseModel):
     option_id: str = Field(description="ID of a place in this plan")
-    price: int = Field(description="Its usual full price in rupees for one adult from abroad, or 0 when entry is free")
+    price: int = Field(description="Its usual full price for one adult from abroad, or 0 when entry is free")
 
 
 class Estimates(BaseModel):
-    """Rough guesses in rupees for one person. They are shown apart from the prices that were looked up."""
+    """Rough guesses for one person in local money. They are shown apart from the prices that were looked up."""
 
+    currency: str = Field(
+        "", description="Three-letter code of the money used at the destination. Every amount here is in it"
+    )
     food_per_day: int = Field(0, description="Meals and drinks for one day, for restaurants that suit the trip")
     transport_per_day: int = Field(0, description="Local transport for one day, without the flights")
     tickets: list[Ticket] = Field(
@@ -199,15 +202,19 @@ class Draft(BaseModel):
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
-class ClosedPlace(BaseModel):
+class PlaceHours(BaseModel):
     id: str
-    closed_on: list[Weekday]
+    closed_on: list[Weekday] = Field(default_factory=list, description="Weekdays when it is closed all day")
+    opens: str = Field("", description="HH:MM when it usually opens, or empty when you are not sure")
+    last_entry: str = Field(
+        "", description="HH:MM after which visitors are usually not let in, or empty when you are not sure"
+    )
 
 
-class ClosingDays(BaseModel):
-    """Places that are closed on the same day every week."""
+class OpeningHours(BaseModel):
+    """When places usually let visitors in."""
 
-    places: list[ClosedPlace] = Field(description="Only places that have such a day. Empty if there are none")
+    places: list[PlaceHours] = Field(description="Only places with a closing day or hours that you are sure of")
 
 
 class Review(BaseModel):

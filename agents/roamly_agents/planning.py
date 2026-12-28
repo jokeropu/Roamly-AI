@@ -171,21 +171,42 @@ def clashes(place: dict[str, Any], diet: str) -> bool:
     return bool((_MEAT if diet in ("vegan", "vegetarian") else _PORK).search(place["name"]))
 
 
-def closed(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[str, Item, str]]:
-    """Visits on a weekday when the place is usually closed, each with that weekday."""
+_MARKET = re.compile(r"\b(?:market|bazaar)\b", re.I)
+_OPEN_DAYS = re.compile(r"\b(weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
+
+
+def open_days(name: str) -> list[str]:
+    """The weekdays in the name of a market, such as Chatuchak Weekend Market. Empty when it names none."""
+    named = [d.capitalize() for d in _OPEN_DAYS.findall(name)] if _MARKET.search(name) else []
+    return [*named, "Saturday", "Sunday"] if "Weekend" in named else named
+
+
+def shut(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[str, Item, str]]:
+    """Visits at a time when the place usually lets nobody in, each with the reason."""
     places = options_by_id(results, "search_places")
     out = []
     for day in draft.days:
         weekday = f"{dt.date.fromisoformat(day.date):%A}"
         for it in day.items:
-            if weekday in places.get(it.option_id, {}).get("closed_on", []):
-                out.append((day.date, it, weekday))
+            place = places.get(it.option_id, {})
+            only = open_days(place.get("name", ""))
+            opens, last = place.get("opens", ""), place.get("last_entry", "")
+            if weekday in place.get("closed_on", []) or (only and weekday not in only):
+                out.append((day.date, it, f"closed on {weekday}s"))
+            elif _TIME.fullmatch(opens) and it.start < opens:
+                out.append((day.date, it, f"closed until {opens}"))
+            # Some places close after midnight, and then the last entry says nothing about the day.
+            elif _TIME.fullmatch(opens) and _TIME.fullmatch(last) and opens < last < it.start:
+                out.append((day.date, it, f"closed to new visitors after {last}"))
     return out
+
+
+_MEALS = re.compile(r"\b(lunch(?:es)?|dinners?|meals?|restaurants?|food)\b", re.I)
 
 
 def add_dinners(draft: Draft, trip: TripRequest) -> None:
     """Writers often forget dinner. The last evening is left out, because the traveller flies home that day."""
-    if any(re.search(r"\b(dinners?|meals?|restaurants?|food)\b", c, re.I) for c in trip.changes):
+    if _MEALS.search(". ".join(trip.changes)):
         return  # the traveller has a say in the meals, so the writer's version stays
     for day in draft.days[:-1]:
         if not day.items or any(i.start >= "17:00" and i.kind == "meal" for i in day.items):
@@ -203,6 +224,23 @@ def add_dinners(draft: Draft, trip: TripRequest) -> None:
                 kind="meal",
             )
         )
+
+
+def no_lunch(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
+    """Days with sights that run from the morning into the afternoon without a meal around noon."""
+    if _MEALS.search(". ".join(trip.changes)):
+        return []
+    places = options_by_id(results, "search_places")
+    out = []
+    for day in draft.days:
+        items = [i for i in day.items if i.kind not in ("flight", "transport")]
+        if not items or items[0].start > "11:00" or items[-1].end < "15:00":
+            continue
+        if any(i.option_id in places for i in items) and not any(
+            i.kind == "meal" and "10:30" <= i.start <= "15:00" for i in items
+        ):
+            out.append(f"{day.date} has no lunch. Add one between 11:30 and 14:00, and shorten a long rest around it")
+    return out
 
 
 def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, dict[str, Any]]]:
@@ -317,9 +355,9 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
     """Mistakes that must be fixed, then advice that may be impossible to follow."""
     if wrong := problems(draft, trip, results):
         return wrong, []
-    shut = [
-        f"{date} is a {weekday}, when '{it.title}' is usually closed. Move it to another day, or leave it out"
-        for date, it, weekday in closed(draft, results)
+    no_entry = [
+        f"{date}: '{it.title}' at {it.start} is usually {why}. Move it to a time when it is open, or leave it out"
+        for date, it, why in shut(draft, results)
     ]
     early = [
         f"{draft.days[0].date}: '{i.title}' is at {i.start}, but rooms are usually ready from about {ROOM_READY}. "
@@ -328,7 +366,8 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
     ]
     stops = [*repeated(draft, results), *split_sights(draft, results), *too_far(draft, results)]
     return [], [
-        *shut,
+        *no_entry,
+        *no_lunch(draft, trip, results),
         *early,
         *stops,
         *(cheaper_choices(draft, trip, results, rates) or lost_hours(draft, trip, results)),
