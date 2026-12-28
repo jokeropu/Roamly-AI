@@ -60,6 +60,36 @@ jobs:
           if ([IO.File]::ReadAllBytes("$PWD\.env")[0] -ne 35) { throw 'unexpected byte order mark' }
           if ([IO.File]::ReadAllText("$PWD\db\init.sh").Contains("`r")) { throw 'init.sh has Windows line endings' }
 
+  single-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.render -t roamly .
+      - name: Start it with Render's free limits
+        run: |
+          docker network create roamly
+          docker run -d --name db --network roamly -e POSTGRES_PASSWORD=x postgres:17-alpine
+          docker run -d --name roamly --network roamly --memory 512m --memory-swap 512m --cpus 0.1 -p 10000:10000 \
+            -e PORT=10000 -e DATABASE_URL=postgres://postgres:x@db:5432/postgres \
+            -e APP_ENV=development -e DEV_LOGIN=true -e RENDER_EXTERNAL_URL=http://localhost:10000 roamly
+          for _ in $(seq 60); do docker logs roamly 2>&1 | grep -q "Uvicorn running" && break; sleep 2; done
+          curl --fail --silent --retry 5 --retry-all-errors http://localhost:10000/readyz
+      - name: Plan a trip
+        run: |
+          call() { curl --fail --silent --show-error --cookie jar --cookie-jar jar -H 'Content-Type: application/json' "$@"; }
+          api=http://localhost:10000/api
+          call "$api/auth/dev" -d '{"email":"ci@example.com"}'
+          day=$(date -d '+60 days' +%F)
+          id=$(call "$api/trips" -d "{\"request\":\"3 days in Tokyo from Dhaka starting $day\"}" | jq -r .trip_id)
+          for _ in $(seq 60); do
+            status=$(call "$api/trips/$id" | jq -r .run.status)
+            [ "$status" = succeeded ] && exit 0
+            sleep 2
+          done
+          echo "the trip ended as $status" && exit 1
+      - if: failure()
+        run: docker logs roamly
+
   end-to-end:
     runs-on: ubuntu-latest
     steps:
