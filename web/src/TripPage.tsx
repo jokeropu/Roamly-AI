@@ -128,7 +128,7 @@ function useRunEvents(runId: string | undefined, active: boolean, ended: () => v
   return events;
 }
 
-type Step = { label: string; summary: string; state: "running" | "done" | "problem" };
+type Step = { label: string; summary: string; reason?: string; state: "running" | "done" | "problem" };
 
 function Progress({ events }: { events: RunEvent[] }) {
   const steps = useMemo(() => {
@@ -137,7 +137,7 @@ function Progress({ events }: { events: RunEvent[] }) {
       if (!data.agent) continue;
       const summary = data.summary ?? "";
       if (type === "agent.finished") {
-        map.set(data.agent, { label: data.label ?? "", summary, state: data.ok === false ? "problem" : "done" });
+        map.set(data.agent, { label: data.label ?? "", summary, reason: data.reason, state: data.ok === false ? "problem" : "done" });
       } else {
         map.set(data.agent, { label: data.label ?? "", summary, state: "running" });
       }
@@ -153,6 +153,7 @@ function Progress({ events }: { events: RunEvent[] }) {
           <li key={agent} className={s.state}>
             <span>{s.label}</span>
             <span className="quiet">{s.summary || (s.state === "running" ? "Working…" : "")}</span>
+            {s.reason && <span className="quiet reason">{s.reason}</span>}
           </li>
         ))}
       </ol>

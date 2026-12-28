@@ -14,7 +14,8 @@ async def planned(harness, **kw):
 
 
 def tools(h):
-    return {name for name, _ in h.tools.calls}
+    """What was searched. A rate is looked up for every plan, and the tool server keeps it for half a day."""
+    return {name for name, _ in h.tools.calls} - {"get_exchange_rate"}
 
 
 async def change(h, text, base=FIRST, run_id=SECOND, **kw):
@@ -25,7 +26,7 @@ async def test_change_that_needs_no_search_reuses_results(harness):
     h = await planned(harness)
     events = await change(h, "A slower pace please")
     plan = events[-1]["data"]["plan"]
-    assert h.tools.calls == []
+    assert tools(h) == set()
     # A sight and lunch, with dinner on all but the last day.
     assert [len(d["items"]) for d in plan["days"]] == [3, 3, 2]
     assert plan["change"] == "A slower pace please" and plan["differences"] == ["Daily plan: 11 to 8 items"]

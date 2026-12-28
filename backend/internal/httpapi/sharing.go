@@ -122,7 +122,7 @@ func publicPlan(raw json.RawMessage) (map[string]any, error) {
 	}
 	if c, ok := p["costs"].(map[string]any); ok {
 		costs := map[string]any{"budget": nil}
-		for _, k := range []string{"currency", "lines", "total", "missing", "not_counted", "rates"} {
+		for _, k := range []string{"currency", "lines", "total", "missing", "not_counted", "rates", "estimate"} {
 			costs[k] = c[k]
 		}
 		out["costs"] = costs

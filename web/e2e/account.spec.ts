@@ -46,7 +46,7 @@ test("a trip written on the first page is planned after signing up", async ({ pa
   await expect(page.getByLabel("Where to next?")).toHaveValue(`A trip to Tokyo. From Delhi. Starting ${date(30)}. 3 days. Budget $4000.`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
   await expect(page.locator(".day")).toHaveCount(3);
-  await expect(page.getByText("Left from your $4,000 budget")).toBeVisible();
+  await expect(page.getByText(/Left from your ₹[\d,]+ budget/)).toBeVisible();
   await page.getByRole("link", { name: "New trip" }).click();
   await expect(page.getByLabel("Where to next?")).toHaveValue("");
   await expect(page.getByText("1 of 3 plans and changes used")).toBeVisible();
@@ -135,6 +135,7 @@ test("settings change the name, password and colours, and delete the account", a
 test("a page asks to log in again when the session has ended", async ({ page, context }) => {
   await page.goto("/signup");
   const email = await signUp(page);
+  await page.waitForLoadState("networkidle"); // a request that is still running would already end the session
   await context.clearCookies();
   await page.getByRole("link", { name: "Trips" }).click();
   await expect(page.getByRole("heading", { name: "Log in" })).toBeVisible();

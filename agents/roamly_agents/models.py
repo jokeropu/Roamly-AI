@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 MAX_DAYS = 14
+# Every price is shown in this currency, also when the budget was given in another one.
+CURRENCY = "INR"
 Agent = Literal["flights", "stays", "weather", "activities"]
 Category = Literal["sights", "museums", "beaches", "food", "nature", "shopping", "entertainment"]
 
@@ -46,7 +48,11 @@ class TripRequest(BaseModel):
         description="Everyone who travels, including the writer. A couple or honeymoon is 2 even without a number",
     )
     budget_amount: float = Field(0, description="Total budget, or 0 if not given")
-    currency: str = Field("USD", description="Three-letter code of the budget, or USD")
+    currency: str = Field(
+        CURRENCY,
+        description=f"Three-letter code of the budget as the traveller wrote it, such as USD for $. {CURRENCY} if they "
+        "name none. Never convert it",
+    )
     interests: list[str] = Field(
         default_factory=list, description="What the traveller likes to see and do. A diet belongs in needs instead"
     )
@@ -62,7 +68,7 @@ class TripRequest(BaseModel):
     @classmethod
     def _currency(cls, v: str) -> str:
         v = v.strip().upper()
-        return v if re.fullmatch(r"[A-Z]{3}", v) else "USD"
+        return v if re.fullmatch(r"[A-Z]{3}", v) else CURRENCY
 
     @field_validator("travellers")
     @classmethod
@@ -127,7 +133,9 @@ class AgentChoice(BaseModel):
     stays: bool
     weather: bool
     activities: bool
-    reason: str = Field(description="One short sentence")
+    reason: str = Field(
+        description="One short sentence to the traveller: why these specialists fit this trip, and why any is left out"
+    )
 
 
 class Revision(BaseModel):
@@ -160,6 +168,14 @@ class Tip(BaseModel):
     source_id: str = Field("", description="ID of the web page that supports it, or empty")
 
 
+class Estimates(BaseModel):
+    """Rough guesses in rupees for one person. They are shown apart from the prices that were looked up."""
+
+    food_per_day: int = Field(0, description="Meals and drinks for one day, for restaurants that suit the trip")
+    transport_per_day: int = Field(0, description="Local transport for one day, without the flights")
+    tickets_total: int = Field(0, description="Entry tickets for the places in this plan, for the whole trip")
+
+
 class Draft(BaseModel):
     """A day-by-day plan that refers to options by ID."""
 
@@ -168,6 +184,7 @@ class Draft(BaseModel):
     hotel_id: str = Field("", description="ID of the best hotel option, or empty if there are none")
     days: list[Day]
     tips: list[Tip] = Field(default_factory=list)
+    estimates: Estimates = Field(default_factory=Estimates)
 
 
 Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]

@@ -19,8 +19,8 @@ from langgraph.types import Send, interrupt
 
 from .brain import AgentError, Brain, Meter
 from .budget import currencies_to_convert, work_out
-from .guard import clean, screen
-from .models import Draft, TripRequest
+from .guard import clean, screen, unsafe
+from .models import CURRENCY, Draft, TripRequest
 from .options import brief
 from .planning import add_dinners, build_plan, closed, differences, faults, open_meals, question_text, repair, seat
 from .toolbox import Toolbox
@@ -72,6 +72,7 @@ class State(TypedDict, total=False):
     missing: list[str]
     refused: bool
     agents: list[str]
+    reason: str
     results: Annotated[list[dict[str, Any]], operator.add]
     notices: Annotated[list[str], operator.add]
     usage: Annotated[dict[str, int], add_usage]
@@ -228,8 +229,10 @@ def build_graph(
         choice = await brain.choose(trip, m)
         # The model proposes and code decides.
         agents = [name for name, on in allowed(trip).items() if on and getattr(choice, name)]
-        emit("agent.finished", "supervisor", summary=", ".join(agents).capitalize() or "No specialists needed")
-        return {"agents": agents, "usage": m.usage()}
+        reason = "" if unsafe(choice.reason, trip) else clean(choice.reason).strip()[:300]
+        summary = ", ".join(agents).capitalize() or "No specialists needed"
+        emit("agent.finished", "supervisor", summary=summary, reason=reason)
+        return {"agents": agents, "reason": reason, "usage": m.usage()}
 
     def specialist(
         name: str,
@@ -321,7 +324,7 @@ def build_graph(
     async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         rates = {}
         for currency in currencies_to_convert(trip, results):
-            res = await tools.call("get_exchange_rate", {"from": currency, "to": trip.currency})
+            res = await tools.call("get_exchange_rate", {"from": currency, "to": CURRENCY})
             for item in res["items"][:1]:
                 extra = {k: res.get(k, "") for k in ("source", "source_url", "checked_at", "sample")}
                 rates[currency] = item | extra
@@ -388,7 +391,14 @@ def build_graph(
             state["review"],
         )
         if state.get("change"):
+            # The supervisor chose once, for the first version.
+            plan["team"] = state["base"]["plan"].get("team")
             plan |= {"change": state["trip"]["changes"][-1], "differences": differences(state["base"]["plan"], plan)}
+        else:
+            plan["team"] = {
+                "agents": [topic(a).removeprefix("The ") for a in state["agents"]],
+                "reason": state.get("reason", ""),
+            }
         return {"plan": plan}
 
     def first(state: State) -> str:
@@ -450,7 +460,7 @@ def fixed_args(tool: str, trip: TripRequest) -> dict[str, Any]:
     dates = trip.dates()
     if tool == "search_flights":
         back = {"return_date": dates[-1]} if len(dates) > 1 else {}
-        return {"depart_date": dates[0], "adults": trip.travellers, "currency": trip.currency, **back}
+        return {"depart_date": dates[0], "adults": trip.travellers, "currency": CURRENCY, **back}
     if tool == "search_hotels":
         return {
             "place": trip.place,
