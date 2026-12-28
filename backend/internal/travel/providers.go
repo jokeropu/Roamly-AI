@@ -163,7 +163,8 @@ func (s *Service) meteoSpend(ctx context.Context) func() error {
 	return func() error { return s.take(ctx, "Open-Meteo", s.day(), s.Limits.OpenMeteo) }
 }
 
-// locate finds a city. The geocoder matches names only, so the country picks between results.
+// locate finds a city. The first geocoder matches names only, so the country picks between results. It does not know
+// every spelling, such as Marrakech or Bangalore, so Geoapify is asked when it finds nothing.
 func (s *Service) locate(ctx context.Context, place string) (point, error) {
 	name, country, _ := strings.Cut(place, ",")
 	if i := strings.LastIndex(country, ","); i >= 0 {
@@ -182,11 +183,39 @@ func (s *Service) locate(ctx context.Context, place string) (point, error) {
 		return point{}, err
 	}
 	for _, r := range out.Results {
-		if country == "" || strings.EqualFold(r.Country, country) || strings.EqualFold(r.Code, country) {
+		if country == "" || sameCountry(country, r.Country, r.Code) {
 			return r.point, nil
 		}
 	}
-	return point{}, unavailable("the place could not be found")
+	return s.geoapifyLocate(ctx, place, country)
+}
+
+func (s *Service) geoapifyLocate(ctx context.Context, place, country string) (point, error) {
+	none := unavailable("the place could not be found")
+	if s.Keys.Geoapify == "" {
+		return point{}, none
+	}
+	var out struct {
+		Results []struct {
+			Lat     float64 `json:"lat"`
+			Lon     float64 `json:"lon"`
+			Country string  `json:"country"`
+			Code    string  `json:"country_code"`
+			Type    string  `json:"result_type"`
+		} `json:"results"`
+	}
+	v := url.Values{"text": {place}, "lang": {"en"}, "limit": {"5"}, "format": {"json"}, "apiKey": {s.Keys.Geoapify}}
+	if err := s.call(ctx, func() error { return s.take(ctx, "Geoapify", s.day(), s.Limits.Geoapify) }, get(s.Base.GeoapifySearch, v), &out); err != nil {
+		return point{}, err
+	}
+	for _, r := range out.Results {
+		// A shop or street can share the name, and "country" means that only the country was recognised.
+		area := slices.Contains([]string{"city", "county", "state", "district", "suburb"}, r.Type)
+		if area && (country == "" || sameCountry(country, r.Country, r.Code)) {
+			return point{r.Lat, r.Lon}, nil
+		}
+	}
+	return point{}, none
 }
 
 func at(v []*float64, i int) *float64 {

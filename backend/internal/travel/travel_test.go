@@ -48,7 +48,7 @@ func service(t *testing.T, live bool, h http.HandlerFunc) *Service {
 		Keys:   Keys{"serp-secret", "geo-secret", "tav-secret", "nui-secret"},
 		Limits: Limits{SerpAPI: 2, Geoapify: 5, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
 		Base: BaseURLs{SerpAPI: srv.URL + "/serp", Geocode: srv.URL + "/geocode", Forecast: srv.URL + "/forecast",
-			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", Tavily: srv.URL + "/tavily",
+			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", GeoapifySearch: srv.URL + "/geosearch", Tavily: srv.URL + "/tavily",
 			Nuitee: srv.URL + "/nuitee", Frankfurter: srv.URL + "/fx"}, GuestNationality: "US"}
 }
 
@@ -256,5 +256,61 @@ func TestSpreadKeepsBothEnds(t *testing.T) {
 	list := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	if got := spread(list, 3); got[0] != 0 || got[1] != 5 || got[2] != 10 {
 		t.Errorf("got %v", got)
+	}
+}
+
+// The replies use the names that Open-Meteo gives, which are not always the usual ones.
+func TestLocateAcceptsCommonCountryNames(t *testing.T) {
+	for _, c := range []struct{ place, country, code string }{
+		{"Istanbul, Turkey", "Republic of Türkiye", "TR"},
+		{"Istanbul, Türkiye", "Republic of Türkiye", "TR"},
+		{"Amsterdam, Netherlands", "The Netherlands", "NL"},
+		{"Prague, Czech Republic", "Czechia", "CZ"},
+		{"London, UK", "United Kingdom", "GB"},
+		{"New York, USA", "United States", "US"},
+		{"New York, U.S.A.", "United States", "US"},
+		{"Seoul, Republic of Korea", "South Korea", "KR"},
+		{"Hong Kong, Hong Kong", "", "HK"},
+		{"Banjul, Gambia", "The Gambia", "GM"},
+		{"Abidjan, Côte d'Ivoire", "Ivory Coast", "CI"},
+		{"Tokyo, jp", "Japan", "JP"},
+	} {
+		s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/geocode" {
+				t.Errorf("%s: asked %s too", c.place, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"results":[{"latitude":1,"longitude":1,"country":"Elsewhere","country_code":"XX"},{"latitude":2,"longitude":3,"country":%q,"country_code":%q}]}`, c.country, c.code)
+		})
+		if p, err := s.locate(context.Background(), c.place); err != nil || p != (point{2, 3}) {
+			t.Errorf("%s: %v %v", c.place, p, err)
+		}
+	}
+}
+
+func TestLocateAsksGeoapifyForOtherSpellings(t *testing.T) {
+	reply := ""
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/geosearch" {
+			if q := r.URL.Query(); q.Get("text") != "Marrakech, Morocco" || q.Get("apiKey") != "geo-secret" {
+				t.Errorf("unexpected query %v", q)
+			}
+			w.Write([]byte(reply))
+			return
+		}
+		w.Write([]byte(`{}`))
+	})
+	reply = `{"results":[{"lat":9,"lon":9,"country":"France","country_code":"fr","result_type":"city"},
+		{"lat":8,"lon":8,"country":"Morocco","country_code":"ma","result_type":"amenity"},
+		{"lat":31.6,"lon":-8,"country":"Morocco","country_code":"ma","result_type":"city"}]}`
+	if p, err := s.locate(context.Background(), "Marrakech, Morocco"); err != nil || p != (point{31.6, -8}) {
+		t.Errorf("got %v %v", p, err)
+	}
+	reply = `{"results":[{"lat":30,"lon":-6,"country":"Morocco","country_code":"ma","result_type":"country"}]}`
+	if p, err := s.locate(context.Background(), "Marrakech, Morocco"); err == nil {
+		t.Errorf("a whole country was taken for the city: %v", p)
+	}
+	s.Keys.Geoapify = ""
+	if _, err := s.locate(context.Background(), "Marrakech, Morocco"); err == nil || err.Error() != "the place could not be found" {
+		t.Errorf("without a key: %v", err)
 	}
 }
