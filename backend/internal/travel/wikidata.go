@@ -29,6 +29,8 @@ const (
 	skyscraper   = "Q11303"
 	worship      = "Q1370598"
 	stupa        = "Q180987"
+	lake         = "Q23397"
+	mountain     = "Q8502"
 )
 
 var sightKinds = []string{
@@ -56,8 +58,6 @@ var sightKinds = []string{
 	"Q34038",   // waterfall
 	"Q35509",   // cave
 	"Q46169",   // national park
-	"Q23397",   // lake
-	"Q8502",    // mountain
 }
 
 // landmark has exported fields because lists of them are kept in the cache.
@@ -154,7 +154,7 @@ func (s *Service) landmarks(ctx context.Context, p point) ([]landmark, error) {
 		near[id] = l
 		ids = append(ids, "wd:"+id)
 	}
-	kinds := append(slices.Clone(sightKinds), museum, artMuseum, settlement, sportsVenue, militaryBase, skyscraper)
+	kinds := append(slices.Clone(sightKinds), museum, artMuseum, settlement, sportsVenue, militaryBase, skyscraper, lake, mountain)
 	rows, err = s.sparql(ctx, fmt.Sprintf(`SELECT DISTINCT ?i ?k ?name ?title ?about ?end ?closed WHERE {
   hint:Query hint:optimizer "None".
   VALUES ?i { %s }
@@ -214,7 +214,8 @@ func (l *landmark) fits(category string) bool {
 		return l.is(museum, artMuseum) && !l.is(archaeology, park, square)
 	}
 	// Most tall buildings are offices, but the ones known all over the world are sights.
-	return l.is(sightKinds...) || l.is(skyscraper) && l.Languages >= 60
+	// Little-known lakes and mountains can be a day's walk away.
+	return l.is(sightKinds...) || l.is(skyscraper) && l.Languages >= 60 || l.is(lake, mountain) && l.Languages >= 10
 }
 
 // places finds sights and museums by how well known they are, and everything else, or what is still missing, nearby.
