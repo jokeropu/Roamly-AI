@@ -6,8 +6,12 @@ x-logs: &logs
 
 services:
   db: *logs
-  tools: *logs
-  agents: *logs
+  tools: &traced
+    <<: *logs
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+  agents: *traced
 
   api:
     <<: *logs
@@ -17,6 +21,8 @@ services:
       PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
       # Caddy replaces whatever a visitor puts in this header.
       CLIENT_IP_HEADER: X-Forwarded-For
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
 
   caddy:
     <<: *logs

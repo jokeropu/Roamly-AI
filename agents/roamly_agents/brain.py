@@ -20,6 +20,7 @@ from .budget import hotel_cost
 from .models import Agent, AgentChoice, Category, ClosingDays, Day, Draft, Item, Review, Revision, Tip, TripRequest
 from .options import brief, options_by_id
 from .settings import Settings
+from .tracing import span
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +145,12 @@ class ModelBrain:
             for i in order:
                 m.start()
                 try:
-                    answer = await prepare(self.models[i]).ainvoke(messages)
+                    with span("model", which=i + 1) as step:
+                        answer = await prepare(self.models[i]).ainvoke(messages)
+                        used = getattr(
+                            answer.get("raw") if isinstance(answer, dict) else answer, "usage_metadata", None
+                        )
+                        step.set_attributes({f"roamly.{k}": v for k, v in (used or {}).items() if isinstance(v, int)})
                 except Exception as e:
                     self._rest_until[i] = self._clock() + REST_SECONDS
                     if (seconds := wait_for(e)) is not None:

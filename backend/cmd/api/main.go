@@ -22,6 +22,7 @@ import (
 	"github.com/jokeropu/roamly-ai/backend/internal/mail"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
+	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
 )
 
 func main() {
@@ -39,6 +40,11 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	sendTraces, err := tracing.Start(ctx, "api")
+	if err != nil {
+		return err
+	}
+	defer sendTraces()
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err

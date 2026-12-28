@@ -11,9 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jokeropu/roamly-ai/backend/internal/agentclient"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
+	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
 )
 
 const (
@@ -25,6 +27,8 @@ type Args struct {
 	RunID      string `json:"run_id"`
 	QuestionID string `json:"question_id,omitempty"`
 	Answer     string `json:"answer,omitempty"`
+	// Trace is the request that queued the run, so both appear in one trace.
+	Trace string `json:"trace,omitempty"`
 }
 
 func (Args) Kind() string { return "agent_run" }
@@ -48,9 +52,12 @@ type permanent struct{ message string }
 
 func (p permanent) Error() string { return p.message }
 
-func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
+func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) (err error) {
 	id := job.Args.RunID
-	log := slog.With("run_id", id, "attempt", job.Attempt)
+	ctx, span := tracing.Span(tracing.Continue(ctx, job.Args.Trace), "plan trip", attribute.String("roamly.run_id", id), attribute.Int("roamly.attempt", job.Attempt),
+		attribute.Int64("roamly.waited_ms", time.Since(job.ScheduledAt).Milliseconds()))
+	defer func() { tracing.End(span, err) }()
+	log := slog.With("run_id", id, "attempt", job.Attempt, "trace_id", tracing.ID(ctx))
 	in, err := w.Store.StartRun(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return river.JobCancel(err)
@@ -185,7 +192,7 @@ type Queue struct {
 
 func (q Queue) Enqueue(questionID, answer string) store.Enqueue {
 	return func(ctx context.Context, tx pgx.Tx, runID string) (int64, error) {
-		res, err := q.Client.InsertTx(ctx, tx, Args{RunID: runID, QuestionID: questionID, Answer: answer}, &river.InsertOpts{MaxAttempts: maxAttempts})
+		res, err := q.Client.InsertTx(ctx, tx, Args{RunID: runID, QuestionID: questionID, Answer: answer, Trace: tracing.Parent(ctx)}, &river.InsertOpts{MaxAttempts: maxAttempts})
 		if err != nil {
 			return 0, err
 		}
