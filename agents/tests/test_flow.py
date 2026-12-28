@@ -92,6 +92,18 @@ async def test_missing_places_are_reported_even_when_web_advice_was_found(harnes
     assert plan["tips"] and plan["notices"] == ["Places: unavailable, because it is closed."]
 
 
+async def test_missing_restaurants_are_reported_when_sights_were_found(harness):
+    class NoFood(FakeTools):
+        async def call(self, tool, args):
+            res = await super().call(tool, args)
+            if args.get("category") == "food":
+                return res | {"status": "unavailable", "reason": "Geoapify did not accept the key", "items": []}
+            return res
+
+    plan = (await harness(tools=NoFood()).run())[-1]["data"]["plan"]
+    assert plan["notices"] == ["Places: no restaurants, because Geoapify did not accept the key."]
+
+
 async def test_crash_continues_from_the_last_saved_step(harness):
     class Crashes(SampleBrain):
         broken = True

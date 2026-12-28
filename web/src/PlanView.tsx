@@ -21,7 +21,7 @@ function Out({ url, children }: { url: string; children: string }) {
 
 function weatherText(w: Weather) {
   const range = `${Math.round(w.min_c)} to ${Math.round(w.max_c)}°C`;
-  if (w.kind === "last_year") return `Last year: ${range}${w.rain_mm ? `, ${Math.round(w.rain_mm)} mm rain` : ""}`;
+  if (w.kind === "last_year") return `Last year: ${range}${w.rain_mm !== undefined ? `, ${Math.round(w.rain_mm)} mm rain` : ""}`;
   return range + (w.rain_chance === undefined ? "" : `, ${Math.round(w.rain_chance)}% rain`);
 }
 
@@ -62,7 +62,7 @@ function HotelRow({ h }: { h: Hotel }) {
         <span className="quiet">
           {h.nights} {h.nights === 1 ? "night" : "nights"}, {h.rooms} {h.rooms === 1 ? "room" : "rooms"}
         </span>
-        {h.pay_at_hotel > 0 && <span className="quiet">plus {money(h.pay_at_hotel, h.currency)} at the hotel</span>}
+        {h.pay_at_hotel > 0 && <span className="quiet">plus {h.fee_currency ? "about " : ""}{money(h.pay_at_hotel, h.currency)} at the hotel{h.fee_currency ? `, charged in ${h.fee_currency}` : ""}</span>}
       </div>
     </div>
   );
@@ -181,7 +181,7 @@ export function PlanView({ plan }: { plan: Plan }) {
                     <time>{it.start}</time>
                     <div>
                       <strong>{it.title}</strong>
-                      {it.place && <span className="quiet">{it.place.address}</span>}
+                      {it.place && <span className="quiet">{it.place.address || it.place.about}</span>}
                       {it.note && <span>{it.note}</span>}
                       {!it.checked && <span className="quiet">Suggestion, not looked up</span>}
                     </div>

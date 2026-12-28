@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -33,6 +35,19 @@ func (s *Service) take(ctx context.Context, provider, period string, limit int) 
 }
 
 type httpStatus int
+
+// meaning is what the traveller, who may also run this copy of Roamly, can do something with.
+func (h httpStatus) meaning() string {
+	switch h {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return " did not accept the key"
+	case http.StatusTooManyRequests, 432, 433: // Tavily uses the last two for used-up plans
+		return " has reached its usage limit"
+	case http.StatusBadRequest:
+		return " did not accept the search"
+	}
+	return " could not be reached"
+}
 
 func (h httpStatus) Error() string { return fmt.Sprintf("provider answered %d", int(h)) }
 
@@ -60,7 +75,7 @@ func (s *Service) call(ctx context.Context, spend func() error, build func() (*h
 }
 
 func (s *Service) once(ctx context.Context, build func() (*http.Request, error), out any) (retry bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 11*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := build()
 	if err != nil {
@@ -163,59 +178,146 @@ func (s *Service) meteoSpend(ctx context.Context) func() error {
 	return func() error { return s.take(ctx, "Open-Meteo", s.day(), s.Limits.OpenMeteo) }
 }
 
-// locate finds a city. The first geocoder matches names only, so the country picks between results. It does not know
-// every spelling, such as Marrakech or Bangalore, so Geoapify is asked when it finds nothing.
-func (s *Service) locate(ctx context.Context, place string) (point, error) {
+// aroundKm is how far a result may be from where the caller expects the place. Islands and regions are large.
+const aroundKm = 75
+
+func (p point) km(o point) float64 {
+	return math.Hypot((p.Lat-o.Lat)*111, (p.Lon-o.Lon)*111*math.Cos(p.Lat*math.Pi/180))
+}
+
+type match struct {
+	at            point
+	name          string
+	country, code string
+	people        int
+}
+
+// pick chooses between places with similar names. A rough position is the best guide, because one country can have
+// several towns with the same name. Without one, the name and the country must both match.
+func pick(found []match, name, country string, near *point) (point, bool) {
+	for _, m := range found {
+		if near == nil || near.km(m.at) > aroundKm {
+			continue
+		}
+		// The official middle of a large city can be far from where visitors go. In Dubai it is 14 km from the sights.
+		if m.people > 500_000 && near.km(m.at) > 10 {
+			return *near, true
+		}
+		return m.at, true
+	}
+	for _, m := range found {
+		if near == nil && plain(m.name) == plain(name) && (country == "" || sameCountry(country, m.country, m.code)) {
+			return m.at, true
+		}
+	}
+	return point{}, false
+}
+
+// locate finds a city. Open-Meteo needs no key but does not know every spelling, such as Marrakech or Bangalore, so
+// Geoapify is asked next. A wrong city would be worse than none, so a doubtful result is only used as a last resort
+// and only in the right country.
+func (s *Service) locate(ctx context.Context, place string, near Near) (point, error) {
 	name, country, _ := strings.Cut(place, ",")
 	if i := strings.LastIndex(country, ","); i >= 0 {
 		country = country[i+1:]
 	}
-	country = strings.TrimSpace(country)
+	name, country = strings.TrimSpace(name), strings.TrimSpace(country)
+	guess := near.point()
+	found, err := s.meteoSearch(ctx, name)
+	if err == nil {
+		if p, ok := pick(found, name, country, guess); ok {
+			return p, nil
+		}
+	}
+	if s.Keys.Geoapify != "" {
+		more, gerr := s.geoapifySearch(ctx, place, guess)
+		if p, ok := pick(more, name, country, guess); ok {
+			return p, nil
+		}
+		for _, m := range more {
+			if country != "" && sameCountry(country, m.country, m.code) {
+				return m.at, nil
+			}
+		}
+		if err == nil && gerr != nil {
+			slog.Warn("second place lookup failed", "error", gerr)
+		}
+	}
+	if err != nil {
+		slog.Warn("place lookup failed", "error", err)
+		if guess != nil {
+			return *guess, nil // the services are down, so there is nothing better
+		}
+		return point{}, unavailable("the service that finds a city on the map did not answer")
+	}
+	// The rough position can be wrong, but an exact name in the right country is not likely to be.
+	if p, ok := pick(found, name, country, nil); ok && country != "" {
+		return p, nil
+	}
+	return point{}, unavailable("the place could not be found on the map")
+}
+
+func (s *Service) meteoSearch(ctx context.Context, name string) ([]match, error) {
 	var out struct {
 		Results []struct {
 			point
+			Name    string `json:"name"`
 			Country string `json:"country"`
 			Code    string `json:"country_code"`
+			Kind    string `json:"feature_code"`
+			People  int    `json:"population"`
 		} `json:"results"`
 	}
-	v := url.Values{"name": {strings.TrimSpace(name)}, "count": {"10"}, "language": {"en"}}
+	v := url.Values{"name": {name}, "count": {"20"}, "language": {"en"}}
 	if err := s.call(ctx, s.meteoSpend(ctx), get(s.Base.Geocode, v), &out); err != nil {
-		return point{}, err
+		return nil, err
 	}
+	var list []match
 	for _, r := range out.Results {
-		if country == "" || sameCountry(country, r.Country, r.Code) {
-			return r.point, nil
+		if !strings.HasPrefix(r.Kind, "AIR") { // airports and heliports
+			list = append(list, match{r.point, r.Name, r.Country, r.Code, r.People})
 		}
 	}
-	return s.geoapifyLocate(ctx, place, country)
+	return list, nil
 }
 
-func (s *Service) geoapifyLocate(ctx context.Context, place, country string) (point, error) {
-	none := unavailable("the place could not be found")
-	if s.Keys.Geoapify == "" {
-		return point{}, none
-	}
+func (s *Service) geoapifySearch(ctx context.Context, place string, near *point) ([]match, error) {
 	var out struct {
 		Results []struct {
 			Lat     float64 `json:"lat"`
 			Lon     float64 `json:"lon"`
+			City    string  `json:"city"`
 			Country string  `json:"country"`
 			Code    string  `json:"country_code"`
 			Type    string  `json:"result_type"`
 		} `json:"results"`
 	}
 	v := url.Values{"text": {place}, "lang": {"en"}, "limit": {"5"}, "format": {"json"}, "apiKey": {s.Keys.Geoapify}}
-	if err := s.call(ctx, func() error { return s.take(ctx, "Geoapify", s.day(), s.Limits.Geoapify) }, get(s.Base.GeoapifySearch, v), &out); err != nil {
-		return point{}, err
+	if near != nil {
+		v.Set("bias", fmt.Sprintf("proximity:%f,%f", near.Lon, near.Lat))
 	}
+	if err := s.call(ctx, s.geoapifySpend(ctx, 1), get(s.Base.GeoapifySearch, v), &out); err != nil {
+		return nil, err
+	}
+	var list []match
 	for _, r := range out.Results {
 		// A shop or street can share the name, and "country" means that only the country was recognised.
-		area := slices.Contains([]string{"city", "county", "state", "district", "suburb"}, r.Type)
-		if area && (country == "" || sameCountry(country, r.Country, r.Code)) {
-			return point{r.Lat, r.Lon}, nil
+		if slices.Contains([]string{"city", "county", "state", "district", "suburb"}, r.Type) {
+			list = append(list, match{point{r.Lat, r.Lon}, r.City, r.Country, r.Code, 0})
 		}
 	}
-	return point{}, none
+	return list, nil
+}
+
+func (s *Service) geoapifySpend(ctx context.Context, credits int) func() error {
+	return func() error {
+		for range credits {
+			if err := s.take(ctx, "Geoapify", s.day(), s.Limits.Geoapify); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 func at(v []*float64, i int) *float64 {
@@ -225,11 +327,60 @@ func at(v []*float64, i int) *float64 {
 	return nil
 }
 
-func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) (found[WeatherDay], error) {
-	p, err := s.locate(ctx, place)
+// weather asks Open-Meteo first. It counts requests by network address, which a hosting company shares between its
+// customers, so NASA's records of a year earlier stand in when that allowance is used up.
+func (s *Service) weather(ctx context.Context, q WeatherQuery, a, b time.Time) (found[WeatherDay], error) {
+	p, err := s.locate(ctx, q.Place, q.Near)
 	if err != nil {
 		return found[WeatherDay]{}, err
 	}
+	got, err := s.meteo(ctx, p, a, b)
+	if err == nil && len(got.items) > 0 {
+		return got, nil
+	}
+	slog.Warn("first weather service failed", "error", err)
+	if past, nerr := s.nasa(ctx, p, a, b); nerr == nil && len(past.items) > 0 {
+		return past, nil
+	}
+	return got, err
+}
+
+func (s *Service) nasa(ctx context.Context, p point, a, b time.Time) (found[WeatherDay], error) {
+	const day = "20060102"
+	from, to := a.AddDate(-1, 0, 0), b.AddDate(-1, 0, 0)
+	v := url.Values{"parameters": {"T2M_MAX,T2M_MIN,PRECTOTCORR"}, "community": {"RE"}, "format": {"JSON"}, "latitude": {fmt.Sprint(p.Lat)},
+		"longitude": {fmt.Sprint(p.Lon)}, "start": {from.Format(day)}, "end": {to.Format(day)}}
+	var out struct {
+		Properties struct {
+			Parameter struct {
+				Max  map[string]float64 `json:"T2M_MAX"`
+				Min  map[string]float64 `json:"T2M_MIN"`
+				Rain map[string]float64 `json:"PRECTOTCORR"`
+			} `json:"parameter"`
+		} `json:"properties"`
+	}
+	if err := s.call(ctx, func() error { return s.take(ctx, "NASA POWER", s.day(), s.Limits.OpenMeteo) }, get(s.Base.NASA, v), &out); err != nil {
+		return found[WeatherDay]{}, err
+	}
+	const missing = -999
+	var days []WeatherDay
+	for d := a; !d.After(b); d = d.AddDate(0, 0, 1) {
+		k := d.AddDate(-1, 0, 0).Format(day)
+		hi, ok1 := out.Properties.Parameter.Max[k]
+		lo, ok2 := out.Properties.Parameter.Min[k]
+		if !ok1 || !ok2 || hi == missing || lo == missing {
+			continue
+		}
+		w := WeatherDay{Date: d.Format(time.DateOnly), Kind: "last_year", MinC: lo, MaxC: hi}
+		if rain, ok := out.Properties.Parameter.Rain[k]; ok && rain != missing {
+			w.RainMM = &rain
+		}
+		days = append(days, w)
+	}
+	return found[WeatherDay]{items: days, source: "NASA POWER", link: "https://power.larc.nasa.gov/"}, nil
+}
+
+func (s *Service) meteo(ctx context.Context, p point, a, b time.Time) (found[WeatherDay], error) {
 	base, kind, shift, rain := s.Base.Forecast, "forecast", 0, "precipitation_probability_max"
 	// Forecasts reach about two weeks. Later trips show the same dates a year earlier.
 	if b.After(s.Now().UTC().AddDate(0, 0, 14)) {
@@ -262,37 +413,88 @@ func (s *Service) meteo(ctx context.Context, place string, a, b time.Time) (foun
 	return found[WeatherDay]{items: days, link: "https://open-meteo.com/"}, nil
 }
 
-func (s *Service) geoapify(ctx context.Context, q PlaceQuery) (found[Place], error) {
+// geoapify lists places near a point. It returns the nearest first and has no ratings, so more are fetched than needed
+// and those with a Wikipedia article or an English name go first.
+func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place, error) {
 	if s.Keys.Geoapify == "" {
-		return found[Place]{}, unavailable("place search is not set up")
+		return nil, unavailable("place search is not set up")
 	}
-	p, err := s.locate(ctx, q.Place)
-	if err != nil {
-		return found[Place]{}, err
+	if q.Category == "food" && q.Diet != "" {
+		list, err := s.geoapifyNear(ctx, p, q, q.Diet)
+		if err != nil || len(list) >= min(q.Limit, 6) {
+			return list, err
+		}
+		// Few places are marked with a diet, so ordinary ones fill the gap without the mark.
+		more, err := s.geoapifyNear(ctx, p, q, "")
+		for _, m := range more {
+			if len(list) < q.Limit && !slices.ContainsFunc(list, func(o Place) bool { return o.ID == m.ID }) {
+				list = append(list, m)
+			}
+		}
+		return list, err
 	}
+	return s.geoapifyNear(ctx, p, q, "")
+}
+
+func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet string) ([]Place, error) {
+	const fetch, credits = 100, 5 // one credit for every 20 places
 	v := url.Values{"categories": {category[q.Category]}, "filter": {fmt.Sprintf("circle:%f,%f,15000", p.Lon, p.Lat)},
-		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(q.Limit)}, "lang": {"en"}, "apiKey": {s.Keys.Geoapify}}
+		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(fetch)}, "lang": {"en"},
+		"conditions": {"named"}, "apiKey": {s.Keys.Geoapify}}
+	if diet != "" {
+		v.Set("conditions", "named,"+diet)
+	}
 	var out struct {
 		Features []struct {
 			Properties struct {
-				Name      string  `json:"name"`
-				Formatted string  `json:"formatted"`
-				Lat       float64 `json:"lat"`
-				Lon       float64 `json:"lon"`
-				PlaceID   string  `json:"place_id"`
+				Name          string            `json:"name"`
+				International map[string]string `json:"name_international"`
+				Street        string            `json:"address_line2"`
+				Lat           float64           `json:"lat"`
+				Lon           float64           `json:"lon"`
+				PlaceID       string            `json:"place_id"`
+				Source        struct {
+					Raw struct {
+						Wikipedia string `json:"wikipedia"`
+						Wikidata  string `json:"wikidata"`
+					} `json:"raw"`
+				} `json:"datasource"`
 			} `json:"properties"`
 		} `json:"features"`
 	}
-	if err := s.call(ctx, func() error { return s.take(ctx, "Geoapify", s.day(), s.Limits.Geoapify) }, get(s.Base.Geoapify, v), &out); err != nil {
-		return found[Place]{}, err
+	if err := s.call(ctx, s.geoapifySpend(ctx, credits), get(s.Base.Geoapify, v), &out); err != nil {
+		return nil, err
 	}
-	var list []Place
+	type ranked struct {
+		Place
+		rank int
+	}
+	var list []ranked
+	seen := map[string]bool{}
 	for _, f := range out.Features {
-		if x := f.Properties; x.Name != "" {
-			list = append(list, Place{ID: shortID("pl", x.PlaceID), Name: x.Name, Category: q.Category, Address: x.Formatted, Lat: x.Lat, Lon: x.Lon})
+		x := f.Properties
+		name := cmp.Or(x.International["en"], x.Name)
+		if name == "" || seen[plain(name)] {
+			continue
 		}
+		seen[plain(name)] = true
+		r := ranked{Place: Place{ID: shortID("pl", x.PlaceID), Name: name, Category: q.Category, Address: x.Street, Lat: x.Lat, Lon: x.Lon, Diet: diet}}
+		switch {
+		case !latin(name):
+			r.rank = 3 // the traveller may not be able to read it
+		case q.Category == "food" || x.Source.Raw.Wikipedia == "" && x.Source.Raw.Wikidata == "":
+			r.rank = 2
+		case x.Source.Raw.Wikipedia == "":
+			r.rank = 1
+		}
+		list = append(list, r)
 	}
-	return found[Place]{items: list, link: "https://www.geoapify.com/"}, nil
+	slices.SortStableFunc(list, func(a, b ranked) int { return cmp.Compare(a.rank, b.rank) })
+	var places []Place
+	for _, r := range list[:min(len(list), q.Limit)] {
+		places = append(places, r.Place)
+	}
+	return places, nil
 }
 
 func (s *Service) tavily(ctx context.Context, q WebQuery) (found[WebPage], error) {
@@ -335,7 +537,7 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 	if s.Keys.Nuitee == "" {
 		return found[Hotel]{}, unavailable("hotel search is not set up")
 	}
-	p, err := s.locate(ctx, q.Place)
+	p, err := s.locate(ctx, q.Place, q.Near)
 	if err != nil {
 		return found[Hotel]{}, err
 	}
@@ -397,6 +599,20 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 	if err := s.call(ctx, func() error { return s.take(ctx, "Nuitee", s.day(), s.Limits.Nuitee) }, build, &out); err != nil {
 		return found[Hotel]{}, err
 	}
+	rates := map[string]float64{}
+	inCurrency := func(from, to string) (float64, bool) {
+		if from == to {
+			return 1, true
+		}
+		key := from + to
+		if _, asked := rates[key]; !asked {
+			rates[key] = 0
+			if r := s.ExchangeRate(ctx, RateQuery{From: from, To: to}); len(r.Items) > 0 {
+				rates[key] = r.Items[0].Rate
+			}
+		}
+		return rates[key], rates[key] > 0
+	}
 	about := map[string]int{}
 	for i, h := range out.Hotels {
 		about[h.ID] = i
@@ -418,7 +634,7 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 		}
 		h := Hotel{ID: shortID("ht", d.HotelID, q.CheckIn, offer.Price.Amount), Name: out.Hotels[i].Name, Address: out.Hotels[i].Address,
 			Stars: out.Hotels[i].Stars, Rating: out.Hotels[i].Rating, Room: offer.Rates[0].Name, Board: offer.Rates[0].Board, Refundable: true,
-			CheckIn: q.CheckIn, CheckOut: q.CheckOut, Nights: nights, Rooms: len(rooms), Total: offer.Price.Amount, Currency: offer.Price.Currency}
+			CheckIn: q.CheckIn, CheckOut: q.CheckOut, Nights: nights, Rooms: len(rooms), Total: offer.Price.Amount, Currency: cmp.Or(offer.Price.Currency, "USD")}
 		usable := true
 		for _, r := range offer.Rates {
 			h.Refundable = h.Refundable && r.Cancel.Tag == "RFN"
@@ -426,17 +642,24 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 				if t.Included || t.Amount == 0 {
 					continue
 				}
-				// A fee in another currency cannot be added safely, so the offer is left out.
-				usable = usable && t.Currency == h.Currency
-				h.PayAtHotel += t.Amount
+				// Many hotels charge local taxes in their own currency. Without a rate the real price is not known, so
+				// the offer is left out.
+				rate, ok := inCurrency(t.Currency, h.Currency)
+				usable = usable && ok
+				h.PayAtHotel += t.Amount * rate
+				if t.Currency != h.Currency {
+					h.FeeCurrency = t.Currency
+				}
 			}
 		}
 		if usable {
+			h.PayAtHotel = math.Round(h.PayAtHotel*100) / 100
 			list = append(list, h)
 		}
 	}
 	slices.SortFunc(list, func(a, b Hotel) int { return cmp.Compare(a.Total+a.PayAtHotel, b.Total+b.PayAtHotel) })
-	return found[Hotel]{items: spread(list, 10), test: out.Sandbox}, nil
+	// Test hotels must never look real, so the key is checked as well as the reply.
+	return found[Hotel]{items: spread(list, 10), test: out.Sandbox || strings.HasPrefix(s.Keys.Nuitee, "sand")}, nil
 }
 
 // spread keeps n items evenly across a sorted list, so both cheap and expensive choices remain.

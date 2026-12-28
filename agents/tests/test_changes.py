@@ -161,3 +161,21 @@ async def test_failed_run_reports_what_it_used(harness):
 
 def test_models_are_not_offered_the_changes_field():
     assert "changes" not in str(TripRequest.model_json_schema()) and "changes" not in str(Revision.model_json_schema())
+
+
+@pytest.mark.parametrize(
+    ("city", "lat", "expected"), [("Osaka", 35.7, None), ("Osaka", 34.7, 34.7), ("Tokyo", 0, 35.7)]
+)
+async def test_rough_position_follows_the_city(harness, city, lat, expected):
+    class Placed(SampleBrain):
+        async def understand(self, *a):
+            return (await super().understand(*a)).model_copy(update={"destination_lat": 35.7, "destination_lon": 139.7})
+
+        async def revise(self, trip, *a):
+            lon = trip.destination_lon if lat == 35.7 else 135.5
+            update = {"destination_city": city, "destination_lat": lat, "destination_lon": lon, "days": 4}
+            return Revision(on_topic=True, trip=trip.model_copy(update=update))
+
+    h = await planned(harness, brain=Placed())
+    await change(h, "a change")
+    assert dict(h.tools.calls)["get_weather"].get("near_lat") == expected

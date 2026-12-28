@@ -16,8 +16,14 @@ class TripRequest(BaseModel):
     """What the traveller asked for. Leave a field empty when they did not say."""
 
     on_topic: bool = Field(description="True only for a request to plan a trip that is legal and safe")
-    destination_city: str = Field("", description="Main city. If only a country is given, its best-known city")
-    destination_country: str = ""
+    destination_city: str = Field(
+        "",
+        description="Main city or town to stay in, in its usual English spelling. If only a country, region or island "
+        "is given, its best-known town for visitors",
+    )
+    destination_country: str = Field("", description="Usual English name")
+    destination_lat: float = Field(0, description="Rough latitude of destination_city, from your own knowledge")
+    destination_lon: float = Field(0, description="Rough longitude of destination_city, from your own knowledge")
     origin_city: str = Field("", description="Where the traveller starts. If only a country is given, its main city")
     origin_country: str = ""
     wants_flights: bool = Field(True, description="False only if the traveller says flights are not needed")
@@ -49,6 +55,19 @@ class TripRequest(BaseModel):
     @classmethod
     def _travellers(cls, v: int) -> int:
         return min(max(v, 1), 9)
+
+    @property
+    def near(self) -> dict[str, float]:
+        """Tells apart towns with the same name. It is only a hint, so a bad one is left out."""
+        lat, lon = self.destination_lat, self.destination_lon
+        ok = (lat or lon) and abs(lat) <= 90 and abs(lon) <= 180
+        return {"near_lat": lat, "near_lon": lon} if ok else {}
+
+    @property
+    def diet(self) -> str:
+        """The strictest diet that place search knows, or an empty string."""
+        needs = " ".join(self.needs).lower()
+        return next((d for d in ("vegan", "vegetarian", "halal", "kosher") if d in needs), "")
 
     @property
     def place(self) -> str:
