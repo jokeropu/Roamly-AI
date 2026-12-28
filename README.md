@@ -51,6 +51,20 @@ one covers all users together, so set it to suit your model key's allowance.
 
 Google may use free-tier content to improve its products, so do not enter personal details with a free key.
 
+## Put it on Render for free
+
+`Dockerfile.render` packs all of Roamly into one container, which fits Render's free plan. The database is on Neon, because
+Render deletes free databases after about a month. The site sleeps after 15 minutes without visitors, and the next
+visitor waits about a minute.
+
+1. At [neon.com](https://neon.com), create a project with **Postgres 17** in the **Singapore** region. Press **Connect**, turn **Connection pooling** off, and copy the address. It holds a password, so keep it private.
+2. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type "Web application". Under **Audience**, publish the app, or add the people who may sign in as test users. The client gets its address in step 4.
+3. At [render.com](https://render.com), choose **New > Blueprint** and pick this repository. Paste the Neon address, your Gemini key, and the Google client ID and secret when Render asks for them.
+4. When the service has an address, such as `https://roamly-abcd.onrender.com`, add `https://roamly-abcd.onrender.com/api/auth/google/callback` to the client's **Authorized redirect URIs** in Google.
+
+Travel data starts in sample mode. For real data, set `TRAVEL_DATA_MODE=live` and the travel keys under **Environment** in Render.
+Neon's free plan keeps only a short history, so save a copy of anything important with `pg_dump`.
+
 ## Put it on a server
 
 You need a Linux server with Docker, at least 2 GB of memory, ports 80 and 443 open, and a domain name that points to it.
