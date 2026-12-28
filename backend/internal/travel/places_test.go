@@ -363,7 +363,9 @@ func TestRestaurantsAroundASpot(t *testing.T) {
 		io.WriteString(w, `{"features":[{"properties":{"name":"Cafe","place_id":"a"}}]}`)
 	})
 	r := s.Places(context.Background(), PlaceQuery{Place: "Istanbul, Turkey", Category: "food", Diet: "vegan", AroundLat: 41.01, AroundLon: 28.98})
-	if len(r.Items) != 1 || r.Items[0].Diet != "vegan" || len(asked) != 1 || asked[0] != "circle:28.980000,41.010000,1200 20" {
+	// One marked restaurant is too few for two meals, so ordinary ones close by are asked for as well.
+	if len(r.Items) != 1 || r.Items[0].Diet != "vegan" || len(asked) != 2 || asked[0] != "circle:28.980000,41.010000,2000 20" ||
+		asked[1] != "circle:28.980000,41.010000,1200 20" {
 		t.Errorf("got %+v after %v", r.Items, asked)
 	}
 }
