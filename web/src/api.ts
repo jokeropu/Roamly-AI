@@ -40,6 +40,7 @@ export type Hotel = {
   rooms: number;
   total: number;
   pay_at_hotel: number;
+  fee_currency?: string;
   currency: string;
   source: string;
   source_url: string;
@@ -70,7 +71,7 @@ export type PlanItem = {
   kind: string;
   note: string;
   checked: boolean;
-  place: { name: string; address: string; lat: number; lon: number } | null;
+  place: { name: string; address: string; about?: string; lat: number; lon: number } | null;
 };
 export type Plan = {
   title: string;

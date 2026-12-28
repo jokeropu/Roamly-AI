@@ -34,21 +34,22 @@ type API struct {
 }
 
 type Tools struct {
-	Addr         string
-	DatabaseURL  string
-	Token        string
-	Mode         string // "sample" or "live"
-	SerpAPIKey   string
-	GeoapifyKey  string
-	TavilyKey    string
-	NuiteeKey    string
-	Nationality  string
-	SerpAPILimit int
-	GeoLimit     int
-	TavilyLimit  int
-	MeteoLimit   int
-	NuiteeLimit  int
-	RateLimit    int
+	Addr          string
+	DatabaseURL   string
+	Token         string
+	Mode          string // "sample" or "live"
+	SerpAPIKey    string
+	GeoapifyKey   string
+	TavilyKey     string
+	NuiteeKey     string
+	Nationality   string
+	SerpAPILimit  int
+	GeoLimit      int
+	TavilyLimit   int
+	MeteoLimit    int
+	NuiteeLimit   int
+	RateLimit     int
+	WikidataLimit int
 }
 
 func get(k, def string) string {
@@ -137,6 +138,7 @@ func LoadTools() (Tools, error) {
 		{"TAVILY_MONTHLY_LIMIT", 950, &c.TavilyLimit},
 		{"OPEN_METEO_DAILY_LIMIT", 9000, &c.MeteoLimit},
 		{"NUITEE_DAILY_LIMIT", 1000, &c.NuiteeLimit},
+		{"WIKIDATA_DAILY_LIMIT", 2000, &c.WikidataLimit},
 		{"FRANKFURTER_DAILY_LIMIT", 1000, &c.RateLimit},
 	} {
 		n, err := num(l.key, l.def)
