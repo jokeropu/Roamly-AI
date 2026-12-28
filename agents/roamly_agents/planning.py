@@ -7,7 +7,7 @@ from typing import Any
 
 from .budget import Rates, cheaper_choices, hotel_cost, work_out
 from .guard import remove_unsafe, unsafe_parts
-from .models import Day, Draft, TripRequest
+from .models import Day, Draft, Item, TripRequest
 from .options import options_by_id
 
 # A trip across a city by car or public transport, in km/h, and a distance in km that is easy to walk.
@@ -108,6 +108,69 @@ def too_far(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
                     )
             before, free = it, 0
     return out
+
+
+_ANY_MEAL = re.compile(
+    r"(?:(?:vegetarian|vegan|halal|kosher|local|light|late|early) )?(lunch|dinner)(?: nearby| near (?!.*\bhotel\b).+)?",
+    re.I,
+)
+
+
+def add_dinners(draft: Draft, trip: TripRequest) -> None:
+    """Writers often forget dinner. The last evening is left out, because the traveller flies home that day."""
+    if any(re.search(r"\b(dinners?|meals?|restaurants?|food)\b", c, re.I) for c in trip.changes):
+        return  # the traveller has a say in the meals, so the writer's version stays
+    for day in draft.days[:-1]:
+        if not day.items or any(i.start >= "17:00" and i.kind == "meal" for i in day.items):
+            continue
+        last = day.items[-1]
+        start = max(minutes(last.end) + 15, 19 * 60)
+        if last.end <= last.start or start > 21 * 60:
+            continue
+        end = start + 90
+        day.items.append(
+            Item(
+                start=f"{start // 60}:{start % 60:02}",
+                end=f"{end // 60}:{end % 60:02}",
+                title="Dinner nearby",
+                kind="meal",
+            )
+        )
+
+
+def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, dict[str, Any]]]:
+    """Lunches and dinners without a restaurant, each with the stop before it, or else the one after it."""
+    places = options_by_id(results, "search_places")
+    out = []
+    for day in draft.days:
+        stops = [
+            (i, p)
+            for i, it in enumerate(day.items)
+            if (p := places.get(it.option_id)) and p.get("lat") and p.get("lon") and p["category"] != "food"
+        ]
+        for i, it in enumerate(day.items):
+            if it.kind != "meal" or it.option_id in places or not _ANY_MEAL.fullmatch(it.title.strip()) or not stops:
+                continue
+            earlier = [p for n, p in stops if n < i]
+            out.append((it, earlier[-1] if earlier else stops[0][1]))
+    return out
+
+
+def seat(meal: Item, options: list[dict[str, Any]], used: set[str], diet: str) -> None:
+    """Put the first unused restaurant into a meal, one that is known to suit the diet if there is any."""
+    fresh = sorted((o for o in options if o["id"] not in used), key=lambda o: bool(diet) and o.get("diet") != diet)
+    if not fresh:
+        return
+    place = fresh[0]
+    kind = "Lunch" if "lunch" in meal.title.lower() else "Dinner"
+    used.add(place["id"])
+    meal.option_id, meal.title = place["id"], f"{kind} at {place['name']}"
+    if not diet:
+        meal.note = "Close to your other stops."
+    elif place.get("diet") == diet:
+        meal.note = f"Listed as serving {diet} food."
+    else:
+        meal.note = f"Check that it has {diet} dishes before you go."
 
 
 def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Draft:

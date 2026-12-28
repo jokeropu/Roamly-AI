@@ -111,7 +111,7 @@ test("preferences fill a gap, and a shared link works without an account", async
   await page.getByLabel("Where to next?").fill(`3 days in Tokyo starting ${date(30)} with a budget of $4321`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
   await expect(page.getByText("You leave from Dhaka, your saved home city.")).toBeVisible();
-  await expect(page.locator(".day li")).toHaveCount(7); // two a day and the flight home
+  await expect(page.locator(".day li")).toHaveCount(9); // a sight and lunch a day, two dinners and the flight home
 
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Add to calendar" }).click();

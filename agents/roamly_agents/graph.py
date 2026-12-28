@@ -22,7 +22,7 @@ from .budget import currencies_to_convert, work_out
 from .guard import clean, screen
 from .models import Draft, TripRequest
 from .options import brief
-from .planning import build_plan, differences, faults, question_text, repair
+from .planning import add_dinners, build_plan, differences, faults, open_meals, question_text, repair, seat
 from .toolbox import Toolbox
 
 log = logging.getLogger(__name__)
@@ -344,6 +344,23 @@ def build_graph(
         emit("agent.finished", "reviewer", summary="Asked for changes" if again else "Finished")
         return {"review": {"done": True, "problems": found}, "faults": found if again else [], "usage": m.usage()}
 
+    async def meals(state: State) -> State:
+        """Code finds a restaurant next to the stop before each open meal. The writer only knows those in the centre."""
+        trip, draft = TripRequest(**state["trip"]), Draft(**state["draft"])
+        add_dinners(draft, trip)
+        used = {i.option_id for d in draft.days for i in d.items}
+        found = []
+        for meal, stop in open_meals(draft, state.get("results", [])):
+            spot = {"around_lat": stop["lat"], "around_lon": stop["lon"], "limit": 12}
+            res = screen(
+                await tools.call("search_places", fixed_args("search_places", trip) | {"category": "food"} | spot)
+            )
+            if res["status"] != "ok":
+                break  # the same service answers all of them
+            found.append(res)
+            seat(meal, res["items"], used, trip.diet)
+        return {"draft": draft.model_dump(), "results": found}
+
     async def finish(state: State) -> State:
         trip, notices = TripRequest(**state["trip"]), state.get("notices", [])
         plan = build_plan(
@@ -389,6 +406,7 @@ def build_graph(
     g.add_node("itinerary", itinerary)
     g.add_node("costs", costs)
     g.add_node("reviewer", reviewer)
+    g.add_node("meals", meals)
     g.add_node("finish", finish)
     g.add_conditional_edges(START, first, ["intake", "revise"])
     g.add_conditional_edges("intake", after_intake, ["ask", "supervisor", END])
@@ -400,7 +418,8 @@ def build_graph(
         g.add_edge(name, "itinerary")
     g.add_edge("itinerary", "costs")
     g.add_conditional_edges("costs", after_check("reviewer"), ["itinerary", "reviewer"])
-    g.add_conditional_edges("reviewer", after_check("finish"), ["itinerary", "finish"])
+    g.add_conditional_edges("reviewer", after_check("meals"), ["itinerary", "meals"])
+    g.add_edge("meals", "finish")
     g.add_edge("finish", END)
     return g.compile(checkpointer=checkpointer)
 

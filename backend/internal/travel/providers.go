@@ -448,7 +448,11 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 	}
 	if q.Category == "food" && q.Diet != "" {
 		list, err := s.geoapifyNear(ctx, p, q, q.Diet)
-		if len(list) >= min(q.Limit, 6) {
+		enough := min(q.Limit, 6)
+		if q.around() {
+			enough = 1
+		}
+		if len(list) >= enough {
 			return list, nil
 		}
 		if err != nil {
@@ -469,9 +473,14 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 	return s.geoapifyNear(ctx, p, q, "")
 }
 
+func (q PlaceQuery) around() bool { return q.AroundLat != 0 || q.AroundLon != 0 }
+
 func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet string) ([]Place, error) {
-	const fetch, credits = 100, 5 // one credit for every 20 places
-	v := url.Values{"categories": {category[q.Category]}, "filter": {fmt.Sprintf("circle:%f,%f,15000", p.Lon, p.Lat)},
+	fetch, credits, radius := 100, 5, 15000 // one credit for every 20 places
+	if q.around() {
+		fetch, credits, radius = 20, 1, 1200
+	}
+	v := url.Values{"categories": {category[q.Category]}, "filter": {fmt.Sprintf("circle:%f,%f,%d", p.Lon, p.Lat, radius)},
 		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(fetch)}, "lang": {"en"},
 		"conditions": {"named"}, "apiKey": {s.Keys.Geoapify}}
 	if diet != "" {

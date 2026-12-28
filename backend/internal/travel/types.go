@@ -78,6 +78,9 @@ type PlaceQuery struct {
 	Category string `json:"category" jsonschema:"one of sights, museums, beaches, food, nature, shopping, entertainment"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 40"`
 	Diet     string `json:"diet,omitempty" jsonschema:"for food only: vegetarian, vegan, halal or kosher"`
+	// The exact spot to eat near, when it is known. The city is not looked up then.
+	AroundLat float64 `json:"around_lat,omitempty" jsonschema:"for food only: latitude to search within walking distance of"`
+	AroundLon float64 `json:"around_lon,omitempty" jsonschema:"for food only: longitude to search within walking distance of"`
 }
 
 type Place struct {

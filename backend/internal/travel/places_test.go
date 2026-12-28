@@ -352,3 +352,18 @@ func TestBeachesAndRegionNames(t *testing.T) {
 		t.Errorf("got %q and %q", name, region)
 	}
 }
+
+func TestRestaurantsAroundASpot(t *testing.T) {
+	var asked []string
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/geo" {
+			t.Errorf("the city was looked up: %s", r.URL.Path)
+		}
+		asked = append(asked, r.URL.Query().Get("filter")+" "+r.URL.Query().Get("limit"))
+		io.WriteString(w, `{"features":[{"properties":{"name":"Cafe","place_id":"a"}}]}`)
+	})
+	r := s.Places(context.Background(), PlaceQuery{Place: "Istanbul, Turkey", Category: "food", Diet: "vegan", AroundLat: 41.01, AroundLon: 28.98})
+	if len(r.Items) != 1 || r.Items[0].Diet != "vegan" || len(asked) != 1 || asked[0] != "circle:28.980000,41.010000,1200 20" {
+		t.Errorf("got %+v after %v", r.Items, asked)
+	}
+}
