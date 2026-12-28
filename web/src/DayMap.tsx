@@ -41,9 +41,9 @@ export default function DayMap({ days }: { days: Plan["days"] }) {
   }, [settings, current?.date, days]);
   if (!settings?.tiles || !current) return null;
   return (
-    <section className="map-section">
+    <section className="map-section" id="map">
       <h2>Map</h2>
-      <div className="ideas">
+      <div className="ideas" role="group" aria-label="Day on the map">
         {mapped.map((d) => (
           <button key={d.date} className="idea" aria-pressed={d.date === current.date} onClick={() => setDate(d.date)}>{day(d.date)}</button>
         ))}

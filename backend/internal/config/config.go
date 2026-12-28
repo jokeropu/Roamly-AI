@@ -31,6 +31,10 @@ type API struct {
 	RunsPerDay         int
 	ModelCallsPerUser  int
 	ModelCallsPerDay   int
+	UnconfirmedRuns    int
+	BrevoKey           string
+	MailFrom           string
+	IPHeader           string
 }
 
 type Tools struct {
@@ -86,12 +90,14 @@ func LoadAPI() (API, error) {
 		MapTiles:           get("MAP_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
 		MapCredit:          get("MAP_CREDIT", "© OpenStreetMap contributors"),
 	}
-	var err1, err2, err3, err4 error
+	c.BrevoKey, c.MailFrom, c.IPHeader = get("BREVO_API_KEY", ""), get("MAIL_FROM", ""), get("CLIENT_IP_HEADER", "")
+	var err1, err2, err3, err4, err5 error
 	c.Workers, err1 = num("RUN_WORKERS", 4)
 	c.RunsPerDay, err2 = num("RUNS_PER_USER_PER_DAY", 20)
 	c.ModelCallsPerUser, err3 = num("MODEL_CALLS_PER_USER_PER_DAY", 250)
 	c.ModelCallsPerDay, err4 = num("MODEL_CALLS_PER_DAY", 1000)
-	errs := []error{err1, err2, err3, err4}
+	c.UnconfirmedRuns, err5 = num("RUNS_PER_UNCONFIRMED_USER_PER_DAY", 3)
+	errs := []error{err1, err2, err3, err4, err5}
 	if c.MapTiles == "off" {
 		c.MapTiles = ""
 	} else if u, err := url.Parse(c.MapTiles); err != nil || u.Scheme != "https" || !hostRe.MatchString(u.Host) {
@@ -109,8 +115,8 @@ func LoadAPI() (API, error) {
 	if c.Production && !strings.HasPrefix(c.PublicURL, "https://") {
 		errs = append(errs, errors.New("PUBLIC_URL must use https in production"))
 	}
-	if !c.DevLogin && (c.GoogleClientID == "" || c.GoogleClientSecret == "") {
-		errs = append(errs, errors.New("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or DEV_LOGIN=true for local use"))
+	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
+		errs = append(errs, errors.New("set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither"))
 	}
 	return c, errors.Join(errs...)
 }

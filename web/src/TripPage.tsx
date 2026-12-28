@@ -1,9 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Trash2 } from "lucide-react";
 import { api, message, type PlanVersion, type Question, type RunEvent, type TripDetail } from "./api";
 import { Decide, Versions } from "./Review";
-import { PlanView } from "./PlanView";
+import { Facts, PlanView } from "./PlanView";
 import { Take } from "./Take";
+import { Alert, Confirm, Scene, Spinner, useTitle } from "./ui";
 
 export function TripPage() {
   const { id = "" } = useParams();
@@ -14,7 +16,9 @@ function TripView({ id }: { id: string }) {
   const [detail, setDetail] = useState<TripDetail>();
   const [older, setOlder] = useState<PlanVersion>();
   const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const go = useNavigate();
+  useTitle(detail?.trip.title ?? "Trip");
   const load = useCallback(async () => {
     try {
       const d = await api.trip(id);
@@ -37,44 +41,65 @@ function TripView({ id }: { id: string }) {
   const act = (p: Promise<unknown>, then: () => void) => p.then(then).catch((e) => setError(message(e)));
 
   if (!detail) {
-    return <main className="narrow">{error ? <p role="alert" className="error">{error}</p> : <p className="quiet">Loading…</p>}</main>;
+    return <main className="narrow center">{error ? <><Alert>{error}</Alert><Link to="/trips">All trips</Link></> : <Spinner label="Opening your trip…" />}</main>;
   }
   const { trip, versions } = detail;
   const plan = older ?? detail.plan;
   const busy = working || run?.status === "waiting";
   const show = (planId: string) =>
     planId === detail.plan?.id ? setOlder(undefined) : act(api.plan(planId).then(setOlder), () => setError(""));
+  const changing = busy || run?.status === "failed" || run?.status === "refused" || run?.status === "cancelled" || !!error;
   return (
-    <main className={plan ? "wide" : "narrow"}>
-      <p className="no-print"><Link to="/">All trips</Link></p>
-      <h1>{trip.title}</h1>
+    <main className="trip">
+      <header className="trip-head">
+        <Scene seed={trip.id} />
+        <div>
+          <Link to="/trips" className="back no-print"><ArrowLeft aria-hidden />All trips</Link>
+          <h1>{trip.title}</h1>
+          {plan && <Facts plan={plan.plan} />}
+        </div>
+      </header>
       {plan && <Versions trip={trip} versions={versions} shown={plan} onShow={show} />}
-      {(!plan || busy) && <blockquote>{run?.change ?? trip.request_text}</blockquote>}
-      {error && <p role="alert" className="error">{error}</p>}
-      {working && <Progress events={events} />}
-      {run?.status === "waiting" && run.question && <Ask key={run.question.id} tripId={id} question={run.question} done={load} />}
-      {busy && (
-        <button className="plain" onClick={() => act(api.cancel(run.id), load)}>{run.change ? "Stop this change" : "Stop planning"}</button>
+      {changing && (
+        <section className="now no-print">
+          {(!plan || busy) && <blockquote>{run?.change ?? trip.request_text}</blockquote>}
+          <Alert>{error}</Alert>
+          {working && <Progress events={events} />}
+          {run?.status === "waiting" && run.question && <Ask key={run.question.id} tripId={id} question={run.question} done={load} />}
+          {busy && (
+            <button className="secondary" onClick={() => act(api.cancel(run.id), load)}>{run.change ? "Stop this change" : "Stop planning"}</button>
+          )}
+          {(run?.status === "failed" || run?.status === "refused") && (
+            <p role="alert" className="error">{run.change && `Your change “${run.change}” was not made. `}{run.error}</p>
+          )}
+          {run?.status === "cancelled" && (
+            <p className="quiet">{run.change ? "You stopped the last change, so the plan is as it was." : "You stopped this plan."}</p>
+          )}
+          {!plan && !busy && <Link className="button" to="/">Plan another trip</Link>}
+        </section>
       )}
-      {(run?.status === "failed" || run?.status === "refused") && (
-        <p role="alert" className="error">{run.change && `Your change “${run.change}” was not made. `}{run.error}</p>
-      )}
-      {run?.status === "cancelled" && (
-        <p className="quiet">{run.change ? "You stopped the last change, so the plan is as it was." : "You stopped this plan."}</p>
-      )}
-      {plan && <PlanView plan={plan.plan} />}
-      {plan && <Take key={`take-${plan.id}`} trip={trip} plan={plan} share={detail.share} changed={load} />}
-      {plan && !busy && <Decide key={plan.id} trip={trip} plan={plan} done={load} />}
-      {!working && (
-        <button
-          className="plain danger"
-          onClick={() => window.confirm("Delete this trip and its plan?") && act(api.deleteTrip(id), () => go("/"))}
-        >
-          Delete trip
-        </button>
+      {plan ? (
+        <div className="trip-body">
+          <PlanView plan={plan.plan} />
+          <aside>
+            {!busy && <Decide key={plan.id} trip={trip} plan={plan} done={load} />}
+            <Take key={`take-${plan.id}`} trip={trip} plan={plan} share={detail.share} changed={load} />
+            {!working && <DeleteButton onClick={() => setDeleting(true)} />}
+          </aside>
+        </div>
+      ) : !working && <DeleteButton onClick={() => setDeleting(true)} />}
+      {deleting && (
+        <Confirm title="Delete this trip?" action="Delete trip" onClose={() => setDeleting(false)}
+          onYes={() => act(api.deleteTrip(id).finally(() => setDeleting(false)), () => go("/trips"))}>
+          <p>Every version of the plan goes with it, and a share link stops working. This cannot be undone.</p>
+        </Confirm>
       )}
     </main>
   );
+}
+
+function DeleteButton({ onClick }: { onClick: () => void }) {
+  return <button className="plain danger no-print" onClick={onClick}><Trash2 aria-hidden />Delete trip</button>;
 }
 
 /** Follows a run. The server replays saved events first, so a reload loses nothing. */
@@ -123,7 +148,7 @@ function Progress({ events }: { events: RunEvent[] }) {
   return (
     <section aria-label="Progress" aria-live="polite">
       <ol className="steps">
-        {steps.length === 0 && <li className="running">Waiting to start</li>}
+        {steps.length === 0 && <li className="running"><span>Waiting to start</span></li>}
         {steps.map(([agent, s]) => (
           <li key={agent} className={s.state}>
             <span>{s.label}</span>
@@ -132,6 +157,7 @@ function Progress({ events }: { events: RunEvent[] }) {
         ))}
       </ol>
       {retrying && <p className="quiet">Something went wrong. Trying again from the last finished step.</p>}
+      <p className="quiet">You can close this page. Planning goes on, and the trip waits for you under Trips.</p>
     </section>
   );
 }
@@ -149,12 +175,12 @@ function Ask({ tripId, question, done }: { tripId: string; question: Question; d
     });
   };
   return (
-    <form className="ask" onSubmit={submit}>
+    <form className="ask stack" onSubmit={submit}>
       <label htmlFor="answer"><strong>{question.text}</strong></label>
       <input id="answer" required maxLength={500} autoFocus value={answer} onChange={(e) => setAnswer(e.target.value)}
         placeholder="For example: 2027-04-10, 5 days, from Dhaka" />
       <button type="submit" disabled={busy || !answer.trim()}>Continue</button>
-      {error && <p role="alert" className="error">{error}</p>}
+      <Alert>{error}</Alert>
     </form>
   );
 }
