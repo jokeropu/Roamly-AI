@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { api, message, type PlanVersion, type Trip, type VersionInfo } from "./api";
+import { Alert } from "./ui";
 
 const IDEAS = ["Make it cheaper", "A slower pace", "A better hotel", "Check the prices again"];
 const DAY = 86_400_000;
@@ -12,7 +13,7 @@ export function Versions({ trip, versions, shown, onShow }: {
 }) {
   const approved = trip.approved_version;
   return (
-    <div className="versions">
+    <div className="versions no-print">
       {versions.length > 1 && (
         <label>
           Version{" "}
@@ -55,7 +56,7 @@ export function Decide({ trip, plan, done }: { trip: Trip; plan: PlanVersion; do
   const checked = [plan.plan.flight, plan.plan.hotel].flatMap((o) => (o ? [Date.parse(o.checked_at)] : []));
   const days = checked.length ? Math.floor((Date.now() - Math.min(...checked)) / DAY) : 0;
   return (
-    <section id="decide" className="decide">
+    <section id="decide" className="decide panel">
       <h2>{approved ? "You approved this plan" : "Happy with this plan?"}</h2>
       {days > 0 && (
         <p className="warn">These prices are {days} {days === 1 ? "day" : "days"} old. Ask Roamly to check them again before you rely on them.</p>
@@ -66,17 +67,17 @@ export function Decide({ trip, plan, done }: { trip: Trip; plan: PlanVersion; do
           <button disabled={busy} onClick={() => send(api.approve(plan.id))}>Approve this plan</button>
         </>
       )}
-      <form onSubmit={submit}>
+      <form className="stack" onSubmit={submit}>
         <label htmlFor="change"><strong>{approved ? "Still want to change something?" : "Or ask for a change"}</strong></label>
         <div className="ideas">
           {IDEAS.map((idea) => <button key={idea} type="button" className="idea" onClick={() => setChange(idea)}>{idea}</button>)}
         </div>
-        <textarea id="change" rows={2} maxLength={1000} required value={change} onChange={(e) => setChange(e.target.value)}
+        <textarea id="change" rows={3} maxLength={1000} required value={change} onChange={(e) => setChange(e.target.value)}
           placeholder="For example: make it 4 days, with more museums" />
-        <button type="submit" disabled={busy || !change.trim()}>Change the plan</button>
+        <button type="submit" className="secondary" disabled={busy || !change.trim()}>Change the plan</button>
       </form>
       <p className="quiet">You get a new version. This one is kept.</p>
-      {error && <p role="alert" className="error">{error}</p>}
+      <Alert>{error}</Alert>
     </section>
   );
 }

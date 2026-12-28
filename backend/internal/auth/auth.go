@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,7 +49,8 @@ func Token() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func hash(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
+// Hash is what the database keeps in place of a token.
+func Hash(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
 
 func (a *Auth) cookieName() string {
 	if a.Secure {
@@ -66,22 +68,27 @@ func (a *Auth) set(w http.ResponseWriter, name, value string, ttl time.Duration)
 }
 
 // SignIn creates a session. Only a hash of the token is stored.
-func (a *Auth) SignIn(w http.ResponseWriter, r *http.Request, subject, email, name string) error {
-	u, err := a.Store.UpsertUser(r.Context(), subject, email, name)
-	if err != nil {
-		return err
-	}
+func (a *Auth) SignIn(w http.ResponseWriter, r *http.Request, u store.User) error {
 	t := Token()
-	if err := a.Store.CreateSession(r.Context(), hash(t), u.ID, sessionTTL); err != nil {
+	if err := a.Store.CreateSession(r.Context(), Hash(t), u.ID, sessionTTL); err != nil {
 		return err
 	}
 	a.set(w, a.cookieName(), t, sessionTTL)
 	return nil
 }
 
+// Session returns the hash that identifies the request's session.
+func (a *Auth) Session(r *http.Request) []byte {
+	c, err := r.Cookie(a.cookieName())
+	if err != nil {
+		return nil
+	}
+	return Hash(c.Value)
+}
+
 func (a *Auth) SignOut(w http.ResponseWriter, r *http.Request) error {
 	if c, err := r.Cookie(a.cookieName()); err == nil {
-		if err := a.Store.DeleteSession(r.Context(), hash(c.Value)); err != nil {
+		if err := a.Store.DeleteSession(r.Context(), Hash(c.Value)); err != nil {
 			return err
 		}
 	}
@@ -95,7 +102,7 @@ func (a *Auth) User(r *http.Request) (store.User, error) {
 	if err != nil {
 		return store.User{}, store.ErrNotFound
 	}
-	return a.Store.SessionUser(r.Context(), hash(c.Value))
+	return a.Store.SessionUser(r.Context(), Hash(c.Value))
 }
 
 func WithUser(r *http.Request, u store.User) *http.Request {
@@ -166,5 +173,9 @@ func (a *Auth) FinishGoogle(w http.ResponseWriter, r *http.Request) error {
 	if err := id.Claims(&claims); err != nil || !claims.Verified {
 		return ErrLogin
 	}
-	return a.SignIn(w, r, "google:"+id.Subject, claims.Email, claims.Name)
+	u, err := a.Store.GoogleUser(r.Context(), "google:"+id.Subject, strings.ToLower(claims.Email), claims.Name)
+	if err != nil {
+		return err
+	}
+	return a.SignIn(w, r, u)
 }
