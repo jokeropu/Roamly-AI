@@ -12,6 +12,17 @@ Agent = Literal["flights", "stays", "weather", "activities"]
 Category = Literal["sights", "museums", "beaches", "food", "nature", "shopping", "entertainment"]
 
 
+_DIETS = {
+    diet: re.compile(rf"(?<!non[ -])(?<!not )\b(?:{words})\b", re.I)
+    for diet, words in (
+        ("vegan", "vegan|plant[ -]based"),
+        ("vegetarian", "vegetarians?|veggie|veg|jain(?= (?:food|meals?|diet))"),
+        ("halal", "halal"),
+        ("kosher", "kosher"),
+    )
+}
+
+
 class TripRequest(BaseModel):
     """What the traveller asked for. Leave a field empty when they did not say."""
 
@@ -36,7 +47,9 @@ class TripRequest(BaseModel):
     )
     budget_amount: float = Field(0, description="Total budget, or 0 if not given")
     currency: str = Field("USD", description="Three-letter code of the budget, or USD")
-    interests: list[str] = Field(default_factory=list)
+    interests: list[str] = Field(
+        default_factory=list, description="What the traveller likes to see and do. A diet belongs in needs instead"
+    )
     needs: list[str] = Field(default_factory=list, description="Diet, access, pace or other requirements")
     assumptions: list[str] = Field(
         default_factory=list,
@@ -70,8 +83,9 @@ class TripRequest(BaseModel):
     @property
     def diet(self) -> str:
         """The strictest diet that place search knows, or an empty string."""
-        needs = " ".join(self.needs).lower()
-        return next((d for d in ("vegan", "vegetarian", "halal", "kosher") if d in needs), "")
+        # Models sometimes file "vegetarian food" under interests.
+        wishes = ". ".join([*self.needs, *self.interests])
+        return next((diet for diet, words in _DIETS.items() if words.search(wishes)), "")
 
     @property
     def place(self) -> str:

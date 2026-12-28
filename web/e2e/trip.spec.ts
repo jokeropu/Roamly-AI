@@ -168,3 +168,16 @@ test("each day has a map, and printing leaves the controls out", async ({ page }
   await expect(page.locator(".day")).toHaveCount(2);
   for (const hidden of [".map", ".parts", ".take", ".decide", ".bar"]) await expect(page.locator(hidden)).toBeHidden();
 });
+
+test("a plan with only test hotels says that the rest is real", async ({ page }) => {
+  await signIn(page);
+  await page.route(/\/api\/trips\/[\w-]+$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.plan) body.plan.plan.sources = [{ name: "Google Flights via SerpApi" }, { name: "Nuitee (test data)" }].map((s) => ({ ...s, url: "", checked_at: new Date().toISOString() }));
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByLabel("Where to next?").fill(`2 days in Tokyo from Dhaka starting ${date(30)}`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.getByRole("note")).toHaveText(/^The hotels and their prices are test data.*Do not book a hotel/);
+});
