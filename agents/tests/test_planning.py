@@ -8,6 +8,7 @@ from roamly_agents.planning import (
     clashes,
     early_check_in,
     faults,
+    left_out,
     lost_hours,
     no_lunch,
     open_days,
@@ -106,15 +107,16 @@ def test_place_searches_get_a_rough_position_a_diet_and_enough_places():
     assert fixed_args("search_places", odd) == {"place": "Rome", "limit": 12}
 
 
-async def test_beaches_are_looked_up_when_asked_for(harness):
-    class Beach(SampleBrain):
+@pytest.mark.parametrize(("interest", "category"), [("Beaches", "beaches"), ("street markets", "shopping")])
+async def test_places_that_were_asked_for_are_looked_up(harness, interest, category):
+    class Likes(SampleBrain):
         async def understand(self, *args):
             trip = await super().understand(*args)
-            return trip.model_copy(update={"interests": ["Beaches"]})
+            return trip.model_copy(update={"interests": [interest]})
 
-    h = harness(brain=Beach())
+    h = harness(brain=Likes())
     await h.run()
-    assert "beaches" in [a["category"] for t, a in h.tools.calls if t == "search_places"]
+    assert category in [a["category"] for t, a in h.tools.calls if t == "search_places"]
 
 
 def test_far_stops_need_time_between_them():
@@ -380,3 +382,20 @@ def test_a_day_of_sights_without_lunch_is_sent_back():
     lunch = item("12:00", "13:00", kind="meal")
     assert len(found(rest, sight)) == 1 and found(lunch, sight) == [] and found(sight) == []
     assert found(rest, sight, change="No restaurants please") == []
+
+
+def test_a_plan_without_the_market_that_was_asked_for_is_sent_back():
+    rows = [
+        {"id": "a", "name": "Riverside Mall", "category": "shopping"},
+        {"id": "b", "name": "Sampeng Lane Market", "category": "shopping"},
+        {"id": "c", "name": "Wednesday Market", "category": "shopping"},  # not on the days of this trip
+    ]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def found(visit: str, likes: str = "temples and markets", change: str = "", rows: list = results) -> list[str]:
+        trip = TRIP.model_copy(update={"interests": [likes], "changes": [change]})
+        return left_out(Draft(summary="", days=days(item("10:00", "11:00", option_id=visit))), trip, rows)
+
+    assert len(found("a")) == 1 and "Sampeng Lane Market (b)" in found("a")[0] and "(c)" not in found("a")[0]
+    assert found("b") == [] and found("a", likes="temples") == [] and found("a", change="Skip the markets") == []
+    assert found("a", rows=[]) == []
