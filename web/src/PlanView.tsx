@@ -171,7 +171,7 @@ export function PlanView({ plan }: { plan: Plan }) {
       <section>
         <h2>Day by day</h2>
         <div className="days">
-          {plan.days.map((d) => (
+          {plan.days.map((d, n) => (
             <section key={d.date} className="day">
               <h3>{day(d.date)}<span>{d.title}</span></h3>
               {d.weather && <p className="quiet">{weatherText(d.weather)}</p>}
@@ -187,6 +187,15 @@ export function PlanView({ plan }: { plan: Plan }) {
                     </div>
                   </li>
                 ))}
+                {n === plan.days.length - 1 && plan.flight?.round_trip && (
+                  <li className="flight">
+                    <time>Later</time>
+                    <div>
+                      <strong>Flight home, {plan.flight.to} to {plan.flight.from}</strong>
+                      <span>It is part of the return price. Roamly does not know its time, so pick one that fits this day when you book.</span>
+                    </div>
+                  </li>
+                )}
               </ol>
             </section>
           ))}

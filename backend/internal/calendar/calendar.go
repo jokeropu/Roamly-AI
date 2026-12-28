@@ -20,6 +20,7 @@ type plan struct {
 		To       string `json:"to"`
 		DepartAt string `json:"depart_at"`
 		ArriveAt string `json:"arrive_at"`
+		Return   bool   `json:"round_trip"`
 	} `json:"flight"`
 	Hotel *struct {
 		Name     string `json:"name"`
@@ -45,6 +46,7 @@ type plan struct {
 const (
 	minute = "2006-01-02 15:04"
 	day    = "2006-01-02"
+	date   = ";VALUE=DATE:20060102"
 )
 
 type file struct {
@@ -121,11 +123,16 @@ func Build(planID string, raw json.RawMessage, created time.Time) ([]byte, error
 				fmt.Sprintf("%s %s\nLeaves %s and arrives %s, both in local time.", x.Airline, x.Numbers, x.DepartAt, x.ArriveAt))
 		}
 	}
+	if x := p.Flight; x != nil && x.Return && len(p.Days) > 0 {
+		if start, err := time.Parse(day, p.Days[len(p.Days)-1].Date); err == nil {
+			f.event(start.Format(date), start.AddDate(0, 0, 1).Format(date), fmt.Sprintf("Flight home, %s to %s", x.To, x.From), "",
+				"Roamly does not know the time of this flight. Pick one when you book.")
+		}
+	}
 	if x := p.Hotel; x != nil {
 		start, err1 := time.Parse(day, x.CheckIn)
 		end, err2 := time.Parse(day, x.CheckOut)
 		if err1 == nil && err2 == nil {
-			const date = ";VALUE=DATE:20060102"
 			f.event(start.Format(date), end.Format(date), "Stay at "+x.Name, x.Address, "")
 		}
 	}
