@@ -310,7 +310,7 @@ def build_graph(
 
         await brain.find_activities(trip, noted, m)
         # A plan always needs these. Museums are for rain, because the forecast is not known yet.
-        for category in ("sights", "food", "museums", *(["beaches"] if trip.wants_beach else [])):
+        for category in ("sights", "food", "museums", *trip.wanted):
             if category not in asked:
                 await noted("search_places", {"category": category})
         try:

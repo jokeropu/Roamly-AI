@@ -7,7 +7,7 @@ from typing import Any
 
 from .budget import Rates, cheaper_choices, hotel_cost, work_out
 from .guard import remove_unsafe, unsafe_parts
-from .models import Day, Draft, Item, TripRequest
+from .models import MARKET, Day, Draft, Item, TripRequest
 from .options import options_by_id
 
 # A trip across a city by car or public transport, in km/h, and a distance in km that is easy to walk.
@@ -171,7 +171,7 @@ def clashes(place: dict[str, Any], diet: str) -> bool:
     return bool((_MEAT if diet in ("vegan", "vegetarian") else _PORK).search(place["name"]))
 
 
-_MARKET = re.compile(r"\b(?:market|bazaar)\b", re.I)
+_MARKET = re.compile(MARKET, re.I)
 _OPEN_DAYS = re.compile(r"\b(weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
 
 
@@ -179,6 +179,31 @@ def open_days(name: str) -> list[str]:
     """The weekdays in the name of a market, such as Chatuchak Weekend Market. Empty when it names none."""
     named = [d.capitalize() for d in _OPEN_DAYS.findall(name)] if _MARKET.search(name) else []
     return [*named, "Saturday", "Sunday"] if "Weekend" in named else named
+
+
+def left_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
+    """A kind of place that the traveller likes, that was found, and that the plan never visits."""
+    places = [p for p in options_by_id(results, "search_places").values() if p["category"] != "food"]
+    visited = {i.option_id for d in draft.days for i in d.items}
+    weekdays = {f"{dt.date.fromisoformat(date):%A}" for date in trip.dates()}
+    likes, said = ". ".join(trip.interests), ". ".join(trip.changes)
+    out = []
+    for kind, word, fits in (
+        ("market", _MARKET, lambda p: bool(_MARKET.search(p["name"]))),
+        ("beach", re.compile("beach", re.I), lambda p: p["category"] == "beaches"),
+        ("museum", re.compile("museum", re.I), lambda p: p["category"] == "museums"),
+    ):
+        # A later change may say that they want no more of these.
+        if not word.search(likes) or word.search(said):
+            continue
+        found = [p for p in places if fits(p)]
+        can = [p for p in found if (weekdays - set(p.get("closed_on", []))) & set(open_days(p["name"]) or weekdays)]
+        if can and not any(p["id"] in visited for p in found):
+            names = ", ".join(f"{p['name']} ({p['id']})" for p in can[:5])
+            out.append(
+                f"the traveller likes this kind of place, but the plan has no {kind}. Add one that fits: {names}"
+            )
+    return out
 
 
 def shut(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[str, Item, str]]:
@@ -367,6 +392,7 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
     stops = [*repeated(draft, results), *split_sights(draft, results), *too_far(draft, results)]
     return [], [
         *no_entry,
+        *left_out(draft, trip, results),
         *no_lunch(draft, trip, results),
         *early,
         *stops,

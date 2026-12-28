@@ -13,6 +13,7 @@ CURRENCY = "INR"
 Agent = Literal["flights", "stays", "weather", "activities"]
 Category = Literal["sights", "museums", "beaches", "food", "nature", "shopping", "entertainment"]
 
+MARKET = r"\b(?:market|bazaar|souk)"
 
 _DIETS = {
     diet: re.compile(rf"(?<!non[ -])(?<!not )\b(?:{words})\b", re.I)
@@ -83,8 +84,11 @@ class TripRequest(BaseModel):
         return {"near_lat": lat, "near_lon": lon} if ok else {}
 
     @property
-    def wants_beach(self) -> bool:
-        return "beach" in " ".join([*self.interests, *self.changes]).lower()
+    def wanted(self) -> list[Category]:
+        """Kinds of place that the traveller named and that are not in every search."""
+        said = ". ".join([*self.interests, *self.changes])
+        kinds: tuple[tuple[Category, str], ...] = (("beaches", "beach"), ("shopping", MARKET))
+        return [kind for kind, word in kinds if re.search(word, said, re.I)]
 
     @property
     def diet(self) -> str:
