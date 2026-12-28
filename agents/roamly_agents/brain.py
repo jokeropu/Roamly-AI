@@ -170,8 +170,10 @@ class ModelBrain:
         return await self._ask(
             TripRequest,
             f"You read travel requests. Today is {today.isoformat()}. Extract only what the traveller said. "
-            "Do not guess a start date, a trip length or a starting city. When a day and month are given without a "
-            "year, use the next time that date occurs. A later answer replaces an earlier statement.",
+            "Do not guess a start date, a trip length or a starting city. When only a country or region is "
+            "named as the destination, choose its best-known city for visitors and say so in the assumptions. "
+            "When a day and month are given without a year, use the next time that date occurs. "
+            "A later answer replaces an earlier statement.",
             json.dumps({"request": text, "questions_and_answers": answers}, ensure_ascii=False),
             m,
         )
@@ -308,6 +310,7 @@ class ModelBrain:
             "general item such as 'Dinner near the hotel' with an empty option_id. Leave time to travel between "
             "places, and respect the traveller's needs. When rain is likely (60% or more), use museums and other "
             "indoor places that day and keep outdoor sights for a drier day, as far as the results allow. "
+            "Visit each sight only once. When there are too few places for all days, leave free time instead. "
             "Say that a place is indoors only if it is a museum or its name makes that certain. When the "
             "traveller asks for a slower pace, plan fewer stops a day than before. "
             "Fit the first day around the outbound flight. "
@@ -445,6 +448,7 @@ class SampleBrain:
         slower = any(re.search(r"\b(slow\w*|relax\w*|less walking)\b", c, re.I) for c in [*trip.changes, *trip.needs])
         better = any(re.search(r"\b(better|nicer)\s+hotel\b", c, re.I) for c in trip.changes)
         days = []
+        # Meals may repeat, sights may not.
         for i, date in enumerate(trip.dates()):
             slots = [
                 ("09:30", "11:30", "activity", see, 2 * i),
@@ -460,7 +464,7 @@ class SampleBrain:
                     option_id=opts[n % len(opts)]["id"],
                 )
                 for a, b, kind, opts, n in slots
-                if opts
+                if opts and (opts is eat or n < len(opts))
             ] or [Item(start="10:00", end="16:00", kind="rest", title="Free time to explore")]
             days.append(Day(date=date, title=f"Day {i + 1}", items=items))
         pages = options_by_id(results, "search_web")
