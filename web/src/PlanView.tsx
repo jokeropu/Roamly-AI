@@ -168,7 +168,7 @@ function Estimate({ c, e }: { c: Costs; e: NonNullable<Costs["estimate"]> }) {
   return (
     <>
       <h3>Rough guess for the rest</h3>
-      <p className="quiet">The AI guessed these amounts for everyone on the trip. They were not looked up, so real prices can differ a lot.</p>
+      <p className="quiet">The AI guessed these amounts for everyone on the trip. They were not looked up, so real prices can differ a lot.{e.note && ` ${e.note}`}</p>
       <table className="costs estimate">
         <tbody>
           {e.lines.map((l) => <tr key={l.label}><th scope="row">{l.label}</th><td>about {money(l.amount, c.currency)}</td></tr>)}

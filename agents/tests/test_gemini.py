@@ -92,7 +92,7 @@ async def test_specialists_can_search(gemini, agent, tool, args):
         (lambda b, m: b.revise(TRIP, {}, "better hotel", [], dt.date(2027, 1, 1), m), REVISION),
         (lambda b, m: b.choose(TRIP, m), CHOICE),
         (lambda b, m: b.write(TRIP, [], None, [], m), DRAFT.model_dump()),
-        (lambda b, m: b.closing_days(TRIP, [], m), {"places": [{"id": "a", "closed_on": ["Sunday"]}]}),
+        (lambda b, m: b.opening_hours(TRIP, [], m), {"places": [{"id": "a", "last_entry": "15:30"}]}),
         (lambda b, m: b.review(TRIP, [], DRAFT, {}, m), {"problems": []}),
     ],
 )
