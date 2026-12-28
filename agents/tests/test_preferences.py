@@ -13,7 +13,7 @@ async def test_saved_home_and_needs_are_used(harness):
     events = [e async for e in execute(h.graph, FIRST, request, 30)]
     plan = events[-1]["data"]["plan"]
     assert plan["request"]["origin_city"] == "Dhaka" and "search_flights" in dict(h.tools.calls)
-    assert len(plan["days"][0]["items"]) == 2
+    assert len(plan["days"][0]["items"]) == 3  # one sight, lunch and dinner
     assert plan["notices"] == [
         "You leave from Dhaka, your saved home city.",
         "Your saved preferences were used. Diet: halal. Pace: slow.",

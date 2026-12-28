@@ -230,9 +230,11 @@ func cutLast(s, sep string) (before, after string, ok bool) {
 
 // places finds sights and museums by how well known they are, and everything else, or what is still missing, nearby.
 func (s *Service) places(ctx context.Context, q PlaceQuery) (found[Place], error) {
-	p, err := s.locate(ctx, q.Place, q.Near)
-	if err != nil {
-		return found[Place]{}, err
+	p, err := point{q.AroundLat, q.AroundLon}, error(nil)
+	if !q.around() {
+		if p, err = s.locate(ctx, q.Place, q.Near); err != nil {
+			return found[Place]{}, err
+		}
 	}
 	city, _, _ := strings.Cut(q.Place, ",")
 	var known []Place

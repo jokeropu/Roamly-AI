@@ -26,8 +26,9 @@ async def test_change_that_needs_no_search_reuses_results(harness):
     events = await change(h, "A slower pace please")
     plan = events[-1]["data"]["plan"]
     assert h.tools.calls == []
-    assert [len(d["items"]) for d in plan["days"]] == [2, 2, 2]
-    assert plan["change"] == "A slower pace please" and plan["differences"] == ["Daily plan: 9 to 6 items"]
+    # A sight and lunch, with dinner on all but the last day.
+    assert [len(d["items"]) for d in plan["days"]] == [3, 3, 2]
+    assert plan["change"] == "A slower pace please" and plan["differences"] == ["Daily plan: 11 to 8 items"]
     assert events[-1]["data"]["usage"] == {"model_calls": 0, "input_tokens": 0, "output_tokens": 0}
 
 
@@ -75,16 +76,16 @@ async def test_changes_build_on_each_other_and_the_first_plan_stays(harness):
     await change(h, "A slower pace")
     plan = (await change(h, "A better hotel", SECOND, THIRD))[-1]["data"]["plan"]
     assert plan["request"]["changes"] == ["A slower pace", "A better hotel"]
-    assert plan["hotel"]["id"] == "ht_b" and len(plan["days"][0]["items"]) == 2
+    assert plan["hotel"]["id"] == "ht_b" and len(plan["days"][0]["items"]) == 3
     first = (await h.run())[-1]["data"]["plan"]
-    assert first["hotel"]["id"] == "ht_a" and len(first["days"][0]["items"]) == 3 and "change" not in first
+    assert first["hotel"]["id"] == "ht_a" and len(first["days"][0]["items"]) == 4 and "change" not in first
 
 
 async def test_a_change_can_start_from_an_older_plan(harness):
     h = await planned(harness)
     await change(h, "A slower pace")
     plan = (await change(h, "A better hotel", FIRST, THIRD))[-1]["data"]["plan"]
-    assert len(plan["days"][0]["items"]) == 3 and plan["request"]["changes"] == ["A better hotel"]
+    assert len(plan["days"][0]["items"]) == 4 and plan["request"]["changes"] == ["A better hotel"]
 
 
 async def test_change_with_a_past_date_asks_and_continues(harness):
