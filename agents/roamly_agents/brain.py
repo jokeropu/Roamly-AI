@@ -357,8 +357,9 @@ class ModelBrain:
             "to the stops, write exactly 'Lunch nearby' or 'Dinner nearby' with an empty option_id, and the app finds "
             "one. For any other gap use a general item with an empty option_id. Mention a hotel only when the plan has "
             "one. "
-            "Always fill in estimates: honest rough guesses for one person in the local money of the destination, with "
-            "its currency code, to suit the budget. For tickets, go through the sights and museums one by one and use "
+            "Always fill in estimates: honest rough guesses for one person, to suit the budget. Write every amount in "
+            f"{trip.local_currency or 'the local money'}, even when the budget is in another currency. "
+            "For tickets, go through the sights and museums one by one and use "
             "what a visitor from abroad pays, often much more than the local price. Write these amounts only there. "
             "Leave time to travel between "
             "places, respect the traveller's needs, and visit something for each of their "
@@ -374,7 +375,7 @@ class ModelBrain:
             "Sights on the same grounds or on one ticket belong together, one right after the other, with no meal "
             "between. Hotel rooms are usually ready from about 14:00. When the traveller lands earlier, plan to leave "
             "the bags at the hotel and start gently, and do not plan a check-in or a rest in the room before then. "
-            "Do not wait for the room either: after breakfast, see sights that same morning and check in later. "
+            "Do not wait for the room either: from about 09:00, see sights that same morning and check in later. "
             "Visit each sight only once. When there are too few places for all days, leave free time instead. "
             "Notes are for the traveller: one short, useful sentence about the stop, such as what to see there. Never "
             "copy these instructions into a note, and do not write that a place is indoors. Add up to four practical "
@@ -462,6 +463,7 @@ class SampleBrain:
             days=int(days[-1]) if days else 0,
             budget_amount=float(money[1].replace(",", "")) if money else 0,
             currency="USD" if money else CURRENCY,
+            local_currency=CURRENCY,
         )
 
     async def revise(
@@ -558,7 +560,6 @@ class SampleBrain:
             days=days,
             tips=[Tip(text="Check opening hours before you go.", source_id=k) for k in list(pages)[:1]],
             estimates=Estimates(
-                currency=CURRENCY,
                 food_per_day=1500,
                 transport_per_day=400,
                 tickets=[Ticket(option_id=p["id"], price=300) for p in see],

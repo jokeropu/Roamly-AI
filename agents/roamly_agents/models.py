@@ -36,6 +36,11 @@ class TripRequest(BaseModel):
         "is given, its best-known town for visitors",
     )
     destination_country: str = Field("", description="Usual English name")
+    local_currency: str = Field(
+        "",
+        description="Three-letter code of the official money of destination_country, from your own knowledge, such as "
+        "JPY for Japan. It has nothing to do with the budget",
+    )
     destination_lat: float = Field(0, description="Rough latitude of destination_city, from your own knowledge")
     destination_lon: float = Field(0, description="Rough longitude of destination_city, from your own knowledge")
     origin_city: str = Field("", description="Where the traveller starts. If only a country is given, its main city")
@@ -70,6 +75,12 @@ class TripRequest(BaseModel):
     def _currency(cls, v: str) -> str:
         v = v.strip().upper()
         return v if re.fullmatch(r"[A-Z]{3}", v) else CURRENCY
+
+    @field_validator("local_currency")
+    @classmethod
+    def _local_currency(cls, v: str) -> str:
+        v = v.strip().upper()
+        return v if re.fullmatch(r"[A-Z]{3}", v) else ""
 
     @field_validator("travellers")
     @classmethod
@@ -179,11 +190,8 @@ class Ticket(BaseModel):
 
 
 class Estimates(BaseModel):
-    """Rough guesses for one person in local money. They are shown apart from the prices that were looked up."""
+    """Rough guesses for one person, all in the trip's local_currency. They are shown apart from looked-up prices."""
 
-    currency: str = Field(
-        "", description="Three-letter code of the money used at the destination. Every amount here is in it"
-    )
     food_per_day: int = Field(0, description="Meals and drinks for one day, for restaurants that suit the trip")
     transport_per_day: int = Field(0, description="Local transport for one day, without the flights")
     tickets: list[Ticket] = Field(

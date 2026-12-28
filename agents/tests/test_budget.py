@@ -22,7 +22,7 @@ def trip(**k) -> TripRequest:
 
 def test_total_is_the_sum_of_converted_lines():
     t = trip(budget_amount=50000)
-    assert currencies_to_convert(t, RESULTS, DRAFT) == ["EUR", "USD"]
+    assert currencies_to_convert(t, RESULTS) == ["EUR", "USD"]
     c = work_out(DRAFT, t, RESULTS, RATES)
     assert [line["amount"] for line in c["lines"]] == [9059.05, 20030.0]
     assert c["currency"] == "INR" and c["total"] == 29089.05
@@ -31,7 +31,7 @@ def test_total_is_the_sum_of_converted_lines():
 
 def test_a_budget_in_another_currency_is_converted_and_explained():
     t = trip(currency="BDT", budget_amount=50000)
-    assert currencies_to_convert(t, RESULTS, DRAFT) == ["BDT", "EUR", "USD"]
+    assert currencies_to_convert(t, RESULTS) == ["BDT", "EUR", "USD"]
     c = work_out(DRAFT, t, RESULTS, RATES | {"BDT": {"rate": 0.76}})
     assert c["budget"] == 38000 and c["left"] == 8910.95
     assert c["budget_note"] == "Your budget of 50,000 BDT was converted at 1 BDT = 0.76 INR."
@@ -65,10 +65,10 @@ def test_cheaper_choice_only_when_over_budget_and_one_exists():
 
 
 def test_guesses_are_added_up_apart_from_the_total():
+    thai = trip(local_currency="thb")
     rates = RATES | {"THB": {"rate": 2.75}}
-    prices = {"palace": 500, "temple": 0, "museum": 240, "not in the plan": 300, "a mistake": 1}
+    prices = {"palace": 500, "temple": 0, "museum": 240, "not in the plan": 300}
     guess = Estimates(
-        currency="THB",
         food_per_day=550,
         transport_per_day=110,
         tickets=[Ticket(option_id=k, price=v) for k, v in prices.items()],
@@ -84,12 +84,15 @@ def test_guesses_are_added_up_apart_from_the_total():
         {"label": "Local transport", "amount": 1800},
         {"label": "Entry tickets", "amount": 4100},
     ]
-    assert estimate(draft, trip(), rates) == {
+    assert estimate(draft, thai, rates) == {
         "lines": lines,
         "total": 15000,
         "note": "Guessed in THB, at 1 THB = 2.75 INR.",
     }
-    assert currencies_to_convert(trip(), [], draft) == ["THB"]
-    assert estimate(draft, trip(), {}) is None  # never show local money as rupees
+    assert currencies_to_convert(thai, []) == ["THB"]
+    assert estimate(draft, thai, {}) is None and estimate(draft, trip(), rates) is None  # no rate, or no currency
+    # Baht prices that are read as dollars would be a fortune, and then there is no ticket line at all.
+    dollars = estimate(draft, trip(local_currency="USD"), {"USD": {"rate": 90.5}})
+    assert dollars is None or "Entry tickets" not in [line["label"] for line in dollars["lines"]]
     assert work_out(draft, trip(), RESULTS, RATES)["total"] == work_out(DRAFT, trip(), RESULTS, RATES)["total"]
-    assert estimate(DRAFT, trip(), rates) is None
+    assert estimate(DRAFT, thai, rates) is None

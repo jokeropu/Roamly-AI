@@ -1,6 +1,5 @@
 """Trip costs. Only prices that a service returned are counted, and code does all the arithmetic."""
 
-import re
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -8,22 +7,19 @@ from .models import CURRENCY, Draft, TripRequest
 from .options import options_by_id
 
 # Guesses outside these limits, in rupees for one person, are mistakes.
-LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "ticket": (10, 25_000)}
+LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "ticket": (10, 15_000)}
 NOT_COUNTED = "Food, local transport and tickets are not included."
 Rates = dict[str, dict[str, Any]]
-
-
-_CODE = re.compile(r"[A-Z]{3}")
 
 
 def _round(d: Decimal) -> Decimal:
     return d.quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
-def currencies_to_convert(trip: TripRequest, results: list[dict[str, Any]], draft: Draft) -> list[str]:
+def currencies_to_convert(trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
     options = [*options_by_id(results, "search_flights").values(), *options_by_id(results, "search_hotels").values()]
     budget = {trip.currency} if trip.budget_amount else set()
-    local = {draft.estimates.currency} if _CODE.fullmatch(draft.estimates.currency) else set()
+    local = {trip.local_currency} if trip.local_currency else set()
     return sorted(({o["currency"] for o in options} | budget | local) - {CURRENCY})
 
 
@@ -42,26 +38,31 @@ def hotel_cost(hotel: dict[str, Any]) -> float:
 def estimate(draft: Draft, trip: TripRequest, rates: Rates) -> dict[str, Any] | None:
     """What the writer guesses for the costs that nobody looked up. Code converts, multiplies and adds.
 
-    A model knows prices in local money, and it kept writing those even when it was asked for rupees."""
+    A model knows prices in local money, and it kept writing those whatever currency it was asked for or named. So the
+    currency comes from the trip, and one absurd amount removes its whole line."""
     guess, visited = draft.estimates, {i.option_id for d in draft.days for i in d.items}
 
-    def sane(amount: int, limit: str) -> float:
+    def sane(amount: int, limit: str) -> float | None:
         low, high = LIMITS[limit]
-        rupees = float(convert(amount, guess.currency, rates) or 0)
-        return rupees if low <= rupees <= high else 0
+        rupees = float(convert(amount, trip.local_currency, rates) or 0)
+        return rupees if not amount or low <= rupees <= high else None
 
-    tickets = {t.option_id: sane(t.price, "ticket") for t in guess.tickets if t.option_id in visited}
+    prices = [
+        sane(p, "ticket") for p in {t.option_id: t.price for t in guess.tickets if t.option_id in visited}.values()
+    ]
     each = {
-        "Food": sane(guess.food_per_day, "food_per_day") * trip.days,
-        "Local transport": sane(guess.transport_per_day, "transport_per_day") * trip.days,
-        "Entry tickets": sum(tickets.values()),
+        "Food": (sane(guess.food_per_day, "food_per_day") or 0) * trip.days,
+        "Local transport": (sane(guess.transport_per_day, "transport_per_day") or 0) * trip.days,
+        "Entry tickets": 0 if None in prices else sum(p or 0 for p in prices),
     }
     amounts = {label: int(round(amount * trip.travellers, -2)) for label, amount in each.items()}
     lines = [{"label": label, "amount": amount} for label, amount in amounts.items() if amount]
     if not lines:
         return None
-    rate = rates.get(guess.currency)
-    note = f"Guessed in {guess.currency}, at 1 {guess.currency} = {rate['rate']:.6g} {CURRENCY}." if rate else ""
+    rate = rates.get(trip.local_currency)
+    note = (
+        f"Guessed in {trip.local_currency}, at 1 {trip.local_currency} = {rate['rate']:.6g} {CURRENCY}." if rate else ""
+    )
     return {"lines": lines, "total": sum(line["amount"] for line in lines), "note": note}
 
 
