@@ -317,7 +317,7 @@ func (a *API) deleteTrip(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.Store.DeleteTrip(r.Context(), auth.UserFrom(r.Context()).ID, tid); err != nil {
+	if err := a.Store.DeleteTrip(r.Context(), auth.UserFrom(r.Context()).ID, tid, a.Queue.Forget); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

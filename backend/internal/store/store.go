@@ -339,7 +339,10 @@ func (s *Store) Revise(ctx context.Context, userID, planID, change string, limit
 	return
 }
 
-func (s *Store) DeleteTrip(ctx context.Context, userID, tripID string) error {
+// Forget arranges for the agent service to delete what it saved for these runs, in the caller's transaction.
+type Forget func(ctx context.Context, tx pgx.Tx, runIDs []string) error
+
+func (s *Store) DeleteTrip(ctx context.Context, userID, tripID string, forget Forget) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var active bool
 		err := tx.QueryRow(ctx, `
@@ -350,6 +353,17 @@ func (s *Store) DeleteTrip(ctx context.Context, userID, tripID string) error {
 		}
 		if active {
 			return ErrConflict
+		}
+		rows, err := tx.Query(ctx, `SELECT id::text FROM runs WHERE trip_id = $1`, tripID)
+		if err != nil {
+			return err
+		}
+		runIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if err := forget(ctx, tx, runIDs); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM trips WHERE id = $1`, tripID)
 		return err

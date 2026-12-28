@@ -56,7 +56,9 @@ func start(t *testing.T, agent http.HandlerFunc) *app {
 	as := httptest.NewServer(agent)
 	st := &store.Store{Pool: pool}
 	ws := river.NewWorkers()
-	river.AddWorker(ws, &runs.Worker{Store: st, Agents: &agentclient.Client{URL: as.URL, Token: "t", HTTP: as.Client()}, RetryAfter: 20 * time.Millisecond})
+	agents := &agentclient.Client{URL: as.URL, Token: "t", HTTP: as.Client()}
+	river.AddWorker(ws, &runs.Worker{Store: st, Agents: agents, RetryAfter: 20 * time.Millisecond})
+	river.AddWorker(ws, &runs.ForgetWorker{Agents: agents})
 	jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: ws, TestOnly: true, FetchPollInterval: 100 * time.Millisecond,
 		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}}})
 	if err != nil {
@@ -281,6 +283,35 @@ func TestCancelStopsTheAgent(t *testing.T) {
 		t.Errorf("events: %s", got)
 	}
 	a.do(c, "DELETE", "/api/trips/"+x.Trip, nil, 204, nil)
+}
+
+func TestDeletingATripDeletesTheAgentsSavedWork(t *testing.T) {
+	forgotten := make(chan string, 9)
+	var tries atomic.Int32
+	a := start(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" {
+			say(w, waiting)
+			return
+		}
+		if tries.Add(1) == 1 { // the service is down at first
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+		forgotten <- r.URL.Path
+	})
+	c := a.user("a@example.com")
+	x := a.trip(c)
+	a.stream(c, x.Run, 0)
+	a.do(c, "DELETE", "/api/trips/"+x.Trip, nil, 204, nil)
+	select {
+	case path := <-forgotten:
+		if path != "/internal/runs/"+x.Run {
+			t.Errorf("deleted %s", path)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the saved work was not deleted")
+	}
 }
 
 func TestLimitsAndBadInput(t *testing.T) {

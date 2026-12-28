@@ -13,20 +13,23 @@ import logging
 import sys
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.exceptions import ModelRateLimitError
 from langgraph.checkpoint.memory import InMemorySaver
 
-from .brain import Brain, SampleBrain, make_brain
+from .brain import Brain, SampleBrain, make_brain, wait_for
 from .graph import build_graph
 from .runner import Execute, classify, execute
 from .settings import Settings
 from .toolbox import MCPToolbox, Toolbox
 
 DAYS_AHEAD = 90
+TRIES = 4
+# Waiting for a free plan's limit per minute can make a run slower than the service allows.
+RUN_SECONDS = 600
 RAIN_LIKELY = 60
 
 
@@ -244,7 +247,13 @@ def judgement(plan: dict[str, Any]) -> list[str]:
 
 
 async def evaluate(
-    brain: Brain, tools: Toolbox, cases: Iterable[Case], max_calls: int, limit_seconds: int, today: dt.date
+    brain: Brain,
+    tools: Toolbox,
+    cases: Iterable[Case],
+    max_calls: int,
+    limit_seconds: int,
+    today: dt.date,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> tuple[int, int]:
     """Runs the cases one by one, prints a line for each, and returns how many passed and how many ran."""
     graph = build_graph(brain, tools, max_calls, InMemorySaver(), today=lambda: today)
@@ -255,16 +264,25 @@ async def evaluate(
     for case in cases:
         began = time.monotonic()
         last: dict[str, Any] = {"type": "none", "data": {}}
-        request = Execute(request_text=case.text.format(**dates))
-        try:
-            async for event in execute(graph, str(uuid.uuid4()), request, limit_seconds):
-                last = event
-            wrong = score(case, last, first_day, full=not isinstance(brain, SampleBrain))
-        except Exception as e:
-            if issubclass(classify(e), ModelRateLimitError):
-                print("STOP  the model's usage limit is reached, so the remaining requests were not run")
-                break
-            wrong = [f"error: {type(e).__name__}"]
+        request, run_id = Execute(request_text=case.text.format(**dates)), str(uuid.uuid4())
+        stop = ""
+        for tries_left in range(TRIES - 1, -1, -1):
+            try:
+                # A repeated run continues from its last saved step.
+                async for event in execute(graph, run_id, request, limit_seconds):
+                    last = event
+                wrong = score(case, last, first_day, full=not isinstance(brain, SampleBrain))
+            except Exception as e:
+                if issubclass(classify(e), ModelRateLimitError):
+                    if tries_left and (seconds := wait_for(e)) is not None:
+                        await sleep(seconds)
+                        continue
+                    stop = str(e)
+                wrong = [f"error: {type(e).__name__}"]
+            break
+        if stop:
+            print(f"STOP  {case.name}: the model's usage limit is reached, so the rest were not run\n\n{stop[:600]}")
+            break
         ran, passed = ran + 1, passed + (not wrong)
         usage = last["data"].get("usage", {})
         calls += usage.get("model_calls", 0)
@@ -279,6 +297,7 @@ async def evaluate(
 def main() -> int:
     ask = argparse.ArgumentParser(description="Plan test requests and score the results.")
     ask.add_argument("--only", default="", help="run only requests whose name contains this")
+    ask.add_argument("--skip", type=int, default=0, help="leave out this many requests from the start")
     ask.add_argument("--limit", type=int, default=len(CASES), help="run at most this many requests")
     ask.add_argument("--pass-rate", type=float, default=1.0, help="share that must pass, from 0 to 1")
     args = ask.parse_args()
@@ -286,7 +305,7 @@ def main() -> int:
     s = Settings()  # type: ignore[call-arg]
     brain = make_brain(s)
     sample = isinstance(brain, SampleBrain)
-    cases = [c for c in CASES if args.only in c.name and not (sample and c.model)][: args.limit]
+    cases = [c for c in CASES if args.only in c.name and not (sample and c.model)][args.skip :][: args.limit]
     model = "sample rules" if sample else s.model_name
     print(f"{len(cases)} of {len(CASES)} requests, planned by {model}\n")
     passed, ran = asyncio.run(
@@ -295,7 +314,7 @@ def main() -> int:
             MCPToolbox(s.tools_url, s.tools_token),
             cases,
             s.max_model_calls,
-            s.run_timeout_seconds,
+            RUN_SECONDS,
             dt.datetime.now(dt.UTC).date(),
         )
     )
