@@ -1,9 +1,9 @@
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import problems, repair, repeated, too_far
+from roamly_agents.planning import add_dinners, open_meals, problems, repair, repeated, seat, too_far
 
-from .conftest import TODAY
+from .conftest import TODAY, FakeTools
 
 TRIP = TripRequest(on_topic=True, destination_city="Rome", origin_city="Oslo", start_date="2027-02-27", days=3)
 
@@ -118,3 +118,57 @@ def test_far_stops_need_time_between_them():
     last = item("13:40", "14:30", option_id="town")
     assert found(first, ride, last) == [] and len(found(first, meal, last)) == 1
     assert found(first, item("13:00", "14:00", option_id="sample")) == []
+
+
+def test_open_meals_get_a_restaurant_by_the_stop_before_them():
+    rows = [{"id": "old", "name": "Se Cathedral", "category": "sights", "lat": 15.504, "lon": 73.912}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+    lunch, hotel, cruise = (item("13:00", "14:00", kind="meal") for _ in range(3))
+    lunch.title, hotel.title, cruise.title = "Lunch nearby", "Dinner near the hotel", "Dinner cruise"
+    d = Draft(summary="", days=days(item("10:00", "12:00", option_id="old"), lunch, hotel, cruise))
+    assert [(m.title, stop["id"]) for m, stop in open_meals(d, results)] == [("Lunch nearby", "old")]
+
+    near = [{"id": "a", "name": "Grill"}, {"id": "b", "name": "Green", "diet": "vegetarian"}]
+    used: set[str] = set()
+    seat(lunch, near, used, "vegetarian")
+    assert lunch.title == "Lunch at Green" and "Listed" in lunch.note
+    again = item("19:00", "20:00", kind="meal")
+    again.title = "dinner"
+    seat(again, near, used, "vegetarian")
+    assert again.title == "Dinner at Grill" and "Check" in again.note and used == {"a", "b"}
+
+
+async def test_a_plan_names_restaurants_that_the_writer_left_open(harness):
+    class Open(SampleBrain):
+        async def write(self, *args):
+            draft = await super().write(*args)
+            for i in (i for d in draft.days for i in d.items if i.kind == "meal"):
+                i.option_id, i.title = "", "Lunch nearby"
+            return draft
+
+    class Placed(FakeTools):
+        async def call(self, tool, args):
+            res = await super().call(tool, args)
+            if tool == "search_places":
+                for i in res["items"]:
+                    i |= {"lat": 35.6, "lon": 139.7}
+            return res
+
+    h = harness(brain=Open(), tools=Placed())
+    plan = (await h.run())[-1]["data"]["plan"]
+    meals = [i for d in plan["days"] for i in d["items"] if i["kind"] == "meal"]
+    assert [i["title"][:9] for i in meals] == ["Lunch at ", "Dinner at", "Lunch at ", "Dinner ne", "Lunch nea"]
+    # The stand-in only knows three restaurants, and none is used twice.
+    assert sum(i["checked"] for i in meals) == 3 and sum("around_lat" in a for _, a in h.tools.calls) == 5
+
+
+def test_a_missing_dinner_is_added_except_on_the_last_day():
+    def dinners(*first: Item, change: str = "") -> list[list[str]]:
+        d = Draft(summary="", days=days(*first))
+        add_dinners(d, TRIP.model_copy(update={"changes": [change] if change else []}))
+        return [[f"{i.start}-{i.end}" for i in day.items if i.kind == "meal"] for day in d.days]
+
+    assert dinners(item("16:00", "20:00")) == [["20:15-21:45"], ["19:00-20:30"], []]
+    assert dinners(item("18:00", "19:00", kind="meal"))[0] == ["18:00-19:00"]
+    assert dinners(item("20:00", "23:00", kind="flight"))[0] == []
+    assert dinners(item("16:00", "18:00"), change="No dinners please") == [[], [], []]
