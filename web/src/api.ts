@@ -1,6 +1,7 @@
-export type User = { id: string; email: string; name: string };
+export type User = { id: string; email: string; name: string; confirmed: boolean; has_password: boolean; has_google: boolean };
+export type SignInOptions = { google: boolean; dev: boolean; email: boolean };
 export type TripStatus = "planning" | "needs_input" | "draft" | "approved" | "refused" | "failed" | "cancelled";
-export type Trip = { id: string; title: string; request_text: string; status: TripStatus; created_at: string; approved_version: number | null };
+export type Trip = { id: string; title: string; request_text: string; status: TripStatus; created_at: string; updated_at: string; approved_version: number | null };
 export type Question = { id: string; text: string; missing: string[] };
 export type Run = {
   id: string;
@@ -114,6 +115,8 @@ export class ApiError extends Error {
   }
 }
 
+export const SIGNED_OUT = "roamly-signed-out";
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -126,13 +129,25 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new ApiError(0, "Roamly could not be reached. Check your connection and try again.");
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  // The session ended while the page was open, so the app asks to log in again.
+  if (res.status === 401 && path !== "/me" && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!res.ok) throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.");
   return data as T;
 }
 
 export const api = {
   me: () => call<User>("GET", "/me"),
-  loginOptions: () => call<{ google: boolean; dev: boolean }>("GET", "/auth/options"),
+  loginOptions: () => call<SignInOptions>("GET", "/auth/options"),
+  signUp: (name: string, email: string, password: string) => call<User>("POST", "/auth/signup", { name, email, password }),
+  login: (email: string, password: string) => call<User>("POST", "/auth/login", { email, password }),
+  forgot: (email: string) => call<null>("POST", "/auth/forgot", { email }),
+  reset: (token: string, password: string) => call<User>("POST", "/auth/reset", { token, password }),
+  confirm: (token: string) => call<null>("POST", "/me/confirm", { token }),
+  sendConfirm: () => call<null>("POST", "/me/confirm/send"),
+  rename: (name: string) => call<User>("PATCH", "/me", { name }),
+  setPassword: (current: string, password: string) => call<null>("PUT", "/me/password", { current, password }),
+  endOtherSessions: () => call<null>("POST", "/me/sessions/end"),
+  deleteAccount: (password: string) => call<null>("POST", "/me/delete", { password }),
   devLogin: (email: string) => call<null>("POST", "/auth/dev", { email }),
   logout: () => call<null>("POST", "/auth/logout"),
   trips: () => call<{ trips: Trip[] }>("GET", "/trips").then((r) => r.trips),

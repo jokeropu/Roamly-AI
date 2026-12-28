@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api, message, type Plan } from "./api";
-import { PlanView } from "./PlanView";
+import { Facts, PlanView } from "./PlanView";
+import { Alert, Mark, Scene, Spinner, useTitle } from "./ui";
 
 export function SharedPage() {
   const { token = "" } = useParams();
@@ -11,11 +12,19 @@ export function SharedPage() {
     api.shared(token).then(setPlan).catch((e) =>
       setError(e instanceof ApiError && e.status === 404 ? "This link does not work any more. Ask the person who sent it for a new one." : message(e)));
   }, [token]);
-  if (!plan) return <main className="narrow">{error ? <p role="alert" className="error">{error}</p> : <p className="quiet">Loading…</p>}</main>;
+  useTitle(plan?.title ?? "Shared plan");
+  if (!plan) return <main className="narrow center">{error ? <Alert>{error}</Alert> : <Spinner label="Opening the plan…" />}</main>;
   return (
-    <main className="wide">
-      <h1>{plan.title}</h1>
-      <p className="quiet">A plan shared with you from <Link to="/">Roamly AI</Link>. You can read it but not change it.</p>
+    <main className="trip">
+      <header className="trip-head">
+        <Scene seed={token} />
+        <div>
+          <Link to="/" className="back no-print"><Mark size={22} />Roamly AI</Link>
+          <h1>{plan.title}</h1>
+          <Facts plan={plan} />
+        </div>
+      </header>
+      <p className="quiet">Somebody shared this plan with you. You can read it but not change it.</p>
       <PlanView plan={plan} />
     </main>
   );

@@ -1,155 +1,157 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { ApiError, api, message, type Trip, type TripStatus, type Usage, type User } from "./api";
-import { PreferencesPage } from "./PreferencesPage";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { LogOut, Settings } from "lucide-react";
+import { api, message } from "./api";
+import { ConfirmPage, DevMail, ForgotPage, LoginPage, ResetPage, SignUpPage } from "./AuthPages";
+import { Home, TripsPage } from "./Home";
+import { Landing } from "./Landing";
+import { PrivacyPage } from "./PrivacyPage";
+import { SessionProvider, nextPage, useSession, useUser } from "./session";
+import { SettingsPage } from "./SettingsPage";
 import { SharedPage } from "./SharedPage";
 import { TripPage } from "./TripPage";
+import { applyTheme, Mark, savedTheme, Spinner, THEMES } from "./ui";
 
 /** A shared plan needs no account, so it is decided before anything asks who is signed in. */
 export function App() {
   return (
     <Routes>
       <Route path="/shared/:token" element={<SharedPage />} />
-      <Route path="*" element={<Account />} />
+      <Route path="*" element={<Everything />} />
     </Routes>
   );
 }
 
-function Account() {
-  const [user, setUser] = useState<User | null>();
-  const [error, setError] = useState("");
-  const load = () =>
-    api
-      .me()
-      .then(setUser)
-      .catch((e) => (e instanceof ApiError && e.status === 401 ? setUser(null) : setError(message(e))));
-  useEffect(() => void load(), []);
+function Everything() {
+  return (
+    <SessionProvider waiting={<main className="narrow center"><Mark size={52} /><Spinner label="Loading…" /></main>}>
+      <Pages />
+    </SessionProvider>
+  );
+}
 
-  if (error) return <main className="narrow"><p role="alert" className="error">{error}</p></main>;
-  if (user === undefined) return <main className="narrow"><p className="quiet">Loading…</p></main>;
-  if (user === null) return <Login done={load} />;
+function Pages() {
+  const { user } = useSession();
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (user && pathname + hash === nextPage.get()) nextPage.clear();
+  }, [user, pathname, hash]);
+  useEffect(() => {
+    void window.scrollTo(0, 0); // newer browsers return a promise, which an effect must not
+  }, [pathname]);
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignUpPage />} />
+      <Route path="/forgot" element={<ForgotPage />} />
+      <Route path="/reset" element={<ResetPage />} />
+      {!user && <Route path="/" element={<Landing />} />}
+      {!user && <Route path="/privacy" element={<PrivacyPage />} />}
+      <Route path="/confirm" element={<ConfirmPage />} />
+      <Route element={user ? <Shell /> : <ToLogin />}>
+        <Route path="/" element={<Home />} />
+        <Route path="/trips" element={<TripsPage />} />
+        <Route path="/trips/:id" element={<TripPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/preferences" element={<Navigate to="/settings" replace />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="*" element={<main className="narrow center"><h1>Page not found</h1><Link className="button" to="/">Plan a trip</Link></main>} />
+      </Route>
+    </Routes>
+  );
+}
+
+function ToLogin() {
+  const { pathname, hash } = useLocation();
+  nextPage.set(pathname + hash);
+  return <Navigate to="/login" replace />;
+}
+
+function Shell() {
+  const { pathname } = useLocation();
+  const next = nextPage.get();
+  // Google sign-in always returns to the first page. Go on to where the person was heading.
+  if (next && pathname === "/" && next !== "/") return <Navigate to={next} replace />;
   return (
     <>
       <header className="bar">
-        <Link to="/" className="brand"><img src="/icon.svg" alt="" width="28" height="28" />Roamly AI</Link>
-        <span className="quiet email">{user.email}</span>
-        <Link to="/preferences">Preferences</Link>
-        <button className="plain" onClick={() => api.logout().then(() => setUser(null)).catch((e) => setError(message(e)))}>
-          Sign out
-        </button>
+        <Link to="/" className="brand"><Mark /><span>Roamly AI</span></Link>
+        <nav aria-label="Main">
+          <NavLink to="/" end>New trip</NavLink>
+          <NavLink to="/trips">Trips</NavLink>
+        </nav>
+        <AccountMenu key={pathname} />
       </header>
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/preferences" element={<PreferencesPage />} />
-        <Route path="/trips/:id" element={<TripPage />} />
-        <Route path="*" element={<main className="narrow"><h1>Page not found</h1><Link to="/">Go to your trips</Link></main>} />
-      </Routes>
+      <ConfirmBanner />
+      <Outlet />
     </>
   );
 }
 
-function Login({ done }: { done: () => void }) {
-  const [options, setOptions] = useState<{ google: boolean; dev: boolean }>();
-  const [email, setEmail] = useState("");
-  const [error, setError] = useState(
-    new URLSearchParams(location.search).get("login") === "failed" ? "Sign-in did not work. Please try again." : "",
-  );
+function AccountMenu() {
+  const user = useUser();
+  const [open, setOpen] = useState(false);
+  const [theme, setTheme] = useState(savedTheme);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    api.loginOptions().then(setOptions).catch((e) => setError(message(e)));
-  }, []);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    api.devLogin(email).then(done).catch((err) => setError(message(err)));
-  };
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const name = user.name || user.email;
+  // Loading the first page again also drops everything this tab still knew about the person.
+  const logOut = () => api.logout().then(() => location.assign("/"), () => location.reload());
   return (
-    <main className="login">
-      <img src="/icon.svg" alt="" width="56" height="56" />
-      <h1>Roamly AI</h1>
-      <p>Describe a trip in your own words and get a day-by-day plan.</p>
-      {options?.google && <a className="button" href="/api/auth/google">Continue with Google</a>}
-      {options?.dev && (
-        <form onSubmit={submit}>
-          <label htmlFor="email">Email (local testing only)</label>
-          <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button type="submit">Sign in</button>
-        </form>
+    <div className="account" ref={box}>
+      <button ref={button} className="avatar" aria-label="Your account" aria-expanded={open} aria-controls="account-menu" onClick={() => setOpen(!open)}>
+        {[...name][0]?.toUpperCase()}
+      </button>
+      {open && (
+        <div className="menu" id="account-menu">
+          <p><strong>{name}</strong><span className="quiet">{user.email}</span></p>
+          <fieldset className="themes">
+            <legend>Colours</legend>
+            {THEMES.map(({ id, label, icon: Icon }) => (
+              <label key={id} title={label}>
+                <input type="radio" name="theme" checked={theme === id} aria-label={label} onChange={() => { setTheme(id); applyTheme(id); }} />
+                <Icon aria-hidden />
+              </label>
+            ))}
+          </fieldset>
+          <Link to="/settings"><Settings aria-hidden />Settings</Link>
+          <button onClick={logOut}><LogOut aria-hidden />Log out</button>
+        </div>
       )}
-      {error && <p role="alert" className="error">{error}</p>}
-    </main>
+    </div>
   );
 }
 
-const STATUS: Record<TripStatus, string> = {
-  planning: "Planning",
-  needs_input: "Needs an answer",
-  draft: "Plan ready",
-  approved: "Approved",
-  refused: "Not a trip",
-  failed: "Failed",
-  cancelled: "Cancelled",
-};
-
-function Home() {
-  const [trips, setTrips] = useState<Trip[]>();
-  const [usage, setUsage] = useState<Usage>();
-  const [text, setText] = useState("");
+function ConfirmBanner() {
+  const user = useUser();
+  const { options } = useSession();
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const go = useNavigate();
-  useEffect(() => {
-    api.trips().then(setTrips).catch((e) => setError(message(e)));
-    api.usage().then(setUsage).catch(() => {}); // only a hint, so the page works without it
-  }, []);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  if (user.confirmed || !options.email) return null;
+  const send = () => {
     setBusy(true);
-    setError("");
-    try {
-      go(`/trips/${(await api.createTrip(text)).trip_id}`);
-    } catch (err) {
-      setError(message(err));
-      setBusy(false);
-    }
+    api.sendConfirm().then(() => setNote("Sent. Check your spam folder too.")).catch((e) => setNote(message(e))).finally(() => setBusy(false));
   };
   return (
-    <main className="narrow">
-      <form className="ask" onSubmit={submit}>
-        <h1><label htmlFor="request">Where to next?</label></h1>
-        <textarea
-          id="request"
-          rows={4}
-          maxLength={2000}
-          required
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="5 days in Tokyo from Dhaka, starting 2027-04-10, for two people who love food and gardens"
-        />
-        <div className="row">
-          <p className="quiet">Say where, when, how long and where you start.</p>
-          <button type="submit" disabled={busy || !text.trim()}>{busy ? "Starting…" : "Plan my trip"}</button>
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-      </form>
-      {usage && (
-        <p className={usage.limited ? "warn" : "quiet"}>
-          {usage.limited
-            ? "You have reached your planning limit. It frees up over the next 24 hours."
-            : `${usage.plans} of ${usage.plans_limit} plans and changes used in the last 24 hours.`}
-        </p>
-      )}
-      <h2>Your trips</h2>
-      {trips?.length === 0 && <p className="quiet">Plans you make are saved here.</p>}
-      <ul className="trips">
-        {trips?.map((t) => (
-          <li key={t.id}>
-            <Link to={`/trips/${t.id}`}>
-              <strong>{t.title}</strong>
-              <span className={`status ${t.status}`}>{STATUS[t.status]}</span>
-              <time className="quiet" dateTime={t.created_at}>{new Date(t.created_at).toLocaleDateString()}</time>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </main>
+    <div className="confirm-banner no-print">
+      <p>Open the link sent to <strong>{user.email}</strong> to plan more than a few trips a day.</p>
+      {note ? <p role="status">{note}</p> : <button className="plain" disabled={busy} onClick={send}>Send it again</button>}
+      {options.dev && <DevMail email={user.email} />}
+    </div>
   );
 }

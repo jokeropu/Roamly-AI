@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { BedDouble, CalendarDays, Cloud, CloudRain, Landmark, MapPin, Plane, Sun, TrainFront, Users, Utensils, Wallet } from "lucide-react";
 import type { Costs, Flight, Hotel, Plan, Weather } from "./api";
 
 const DayMap = lazy(() => import("./DayMap"));
@@ -25,17 +26,24 @@ function weatherText(w: Weather) {
   return range + (w.rain_chance === undefined ? "" : `, ${Math.round(w.rain_chance)}% rain`);
 }
 
+/** "2027-04-10 08:30" becomes a time and a day. Anything else is shown as it came. */
+function moment(text: string) {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(text);
+  return m ? { time: m[2]!, date: day(m[1]!) } : { time: text, date: "" };
+}
+
 function FlightRow({ f }: { f: Flight }) {
+  const [leave, arrive] = [moment(f.depart_at), moment(f.arrive_at)];
+  const length = `${Math.floor(f.minutes / 60)}h ${f.minutes % 60}m`;
   return (
-    <div className="flight">
-      <div>
-        <strong>{f.from} to {f.to}</strong> <span className="quiet">{f.airline} · {f.numbers}</span>
-        <div>
-          Leaves {f.depart_at}, arrives {f.arrive_at} · {Math.floor(f.minutes / 60)}h {f.minutes % 60}m ·{" "}
-          {f.stops === 0 ? "direct" : `${f.stops} ${f.stops === 1 ? "stop" : "stops"}`}
-        </div>
+    <div className="ticket">
+      <div className="legs">
+        <div><strong>{f.from}</strong><time>{leave.time}</time><span className="quiet">{leave.date}</span></div>
+        <div className="way"><span>{length}</span><i><Plane aria-hidden /></i><span>{f.stops === 0 ? "direct" : `${f.stops} ${f.stops === 1 ? "stop" : "stops"}`}</span></div>
+        <div><strong>{f.to}</strong><time>{arrive.time}</time><span className="quiet">{arrive.date}</span></div>
       </div>
-      <div className="price">
+      <div className="stub">
+        <span>{f.airline} <span className="quiet">{f.numbers}</span></span>
         <strong>{money(f.price, f.currency)}</strong>
         <span className="quiet">{f.round_trip ? "return" : "one way"}, {f.price_covers}</span>
       </div>
@@ -52,18 +60,56 @@ function HotelRow({ h }: { h: Hotel }) {
     h.refundable ? "refundable" : "not refundable",
   ].filter(Boolean);
   return (
-    <div className="flight">
-      <div>
-        <strong>{h.name}</strong> <span className="quiet">{h.address}</span>
-        <div>{facts.join(" · ")}</div>
+    <div className="ticket">
+      <div className="stay">
+        <strong>{h.name}</strong>
+        <span className="quiet">{h.address}</span>
+        <ul className="facts">{facts.map((x) => <li key={x}>{x}</li>)}</ul>
       </div>
-      <div className="price">
+      <div className="stub">
+        <span>{h.nights} {h.nights === 1 ? "night" : "nights"}, {h.rooms} {h.rooms === 1 ? "room" : "rooms"}</span>
         <strong>{money(h.total, h.currency)}</strong>
-        <span className="quiet">
-          {h.nights} {h.nights === 1 ? "night" : "nights"}, {h.rooms} {h.rooms === 1 ? "room" : "rooms"}
-        </span>
         {h.pay_at_hotel > 0 && <span className="quiet">plus {h.fee_currency ? "about " : ""}{money(h.pay_at_hotel, h.currency)} at the hotel{h.fee_currency ? `, charged in ${h.fee_currency}` : ""}</span>}
       </div>
+    </div>
+  );
+}
+
+/** The trip in one line, under its title. */
+export function Facts({ plan }: { plan: Plan }) {
+  const first = plan.days[0], last = plan.days.at(-1);
+  const total = plan.costs && plan.costs.lines.length > 0 ? plan.costs : null;
+  return (
+    <ul className="trip-facts">
+      {first && last && <li><CalendarDays aria-hidden />{day(first.date)}{last !== first && ` to ${day(last.date)}`}</li>}
+      {plan.flight && <li><Users aria-hidden />{plan.flight.price_covers}</li>}
+      {total && <li><Wallet aria-hidden />{money(total.total, total.currency)}{total.missing.length > 0 && " so far"}</li>}
+    </ul>
+  );
+}
+
+const KINDS: Record<string, typeof Plane> = { flight: Plane, meal: Utensils, transport: TrainFront, activity: Landmark, rest: BedDouble };
+
+function Kind({ kind }: { kind: string }) {
+  const Icon = KINDS[kind] ?? MapPin;
+  return <span className={`dot ${kind}`}><Icon aria-hidden /></span>;
+}
+
+function WeatherLine({ w }: { w: Weather }) {
+  const wet = w.kind === "last_year" ? (w.rain_mm ?? 0) >= 1 : (w.rain_chance ?? 0) >= 50;
+  const Icon = wet ? CloudRain : (w.rain_chance ?? 0) >= 25 ? Cloud : Sun;
+  return <p className="weather"><Icon aria-hidden />{weatherText(w)}</p>;
+}
+
+/** How much of the counted total each line takes. The table below has the numbers. */
+function Share({ c }: { c: Costs }) {
+  const parts = c.lines.filter((l) => (l.amount ?? 0) > 0);
+  const whole = Math.max(c.budget ?? 0, c.total);
+  if (parts.length === 0 || whole <= 0) return null;
+  return (
+    <div className="split" aria-hidden="true">
+      {parts.map((l) => <i key={l.kind} className={l.kind} style={{ flexGrow: l.amount! / whole }} />)}
+      {whole > c.total && <i className="left" style={{ flexGrow: (whole - c.total) / whole }} />}
     </div>
   );
 }
@@ -71,14 +117,15 @@ function HotelRow({ h }: { h: Hotel }) {
 function CostTable({ c }: { c: Costs }) {
   const over = c.budget !== null && (c.left ?? 0) < 0;
   return (
-    <section>
+    <section id="costs">
       <h2>Costs</h2>
+      <Share c={c} />
       <table className="costs">
         <tbody>
           {c.lines.map((l) => (
             <tr key={l.kind}>
               <th scope="row">
-                {l.label}
+                {(l.amount ?? 0) > 0 && <i className={`key ${l.kind}`} aria-hidden="true" />}{l.label}
                 {l.original && <span className="quiet"> {money(l.original.amount, l.original.currency, 2)}</span>}
               </th>
               <td>{l.amount === null ? "Not converted" : money(l.amount, c.currency, 2)}</td>
@@ -110,32 +157,43 @@ function CostTable({ c }: { c: Costs }) {
 
 export function PlanView({ plan }: { plan: Plan }) {
   const hasMap = plan.days.some((d) => d.items.some((i) => i.place?.lat || i.place?.lon));
+  const hasCosts = !!plan.costs && plan.costs.lines.length > 0;
+  const parts = [
+    plan.flight && ["flights", "Flights"],
+    plan.hotel && ["hotel", "Hotel"],
+    hasCosts && ["costs", "Costs"],
+    ["days", "Days"],
+    hasMap && ["map", "Map"],
+    plan.tips.length > 0 && ["tips", "Tips"],
+  ].filter((p) => !!p);
   return (
-    <article>
+    <article className="plan">
+      <nav className="parts no-print" aria-label="Parts of the plan">{parts.map(([id, name]) => <a key={id} href={`#${id}`}>{name}</a>)}</nav>
       {plan.sample && (
         <p className="banner" role="note">This plan uses sample data. Do not book from it.</p>
       )}
       <p className="lead">{plan.summary}</p>
       {plan.differences && (
-        <section>
+        <section className="changed">
           <h2>What changed</h2>
           {plan.differences.length > 0
             ? <ul>{plan.differences.map((d) => <li key={d}>{d}</li>)}</ul>
             : <p className="warn">Nothing in the plan changed. Try asking in another way.</p>}
         </section>
       )}
-      {plan.notices.length > 0 && <ul className="notices">{plan.notices.map((n) => <li key={n}>{n}</li>)}</ul>}
-
-      {plan.review && !plan.review.done && <p className="warn">The reviewer agent could not finish, so check this plan with extra care.</p>}
-      {!!plan.review?.problems.length && (
-        <section className="warn">
-          <h2>Worth checking</h2>
-          <ul>{plan.review.problems.map((p) => <li key={p}>{p}</li>)}</ul>
+      {(plan.notices.length > 0 || (plan.review && (!plan.review.done || plan.review.problems.length > 0))) && (
+        <section className="notices">
+          <h2>Worth knowing</h2>
+          <ul>
+            {plan.review && !plan.review.done && <li>The reviewer agent could not finish, so check this plan with extra care.</li>}
+            {plan.review?.problems.map((p) => <li key={p}>{p}</li>)}
+            {plan.notices.map((n) => <li key={n}>{n}</li>)}
+          </ul>
         </section>
       )}
 
       {plan.flight && (
-        <section>
+        <section id="flights">
           <h2>Flights</h2>
           <FlightRow f={plan.flight} />
           <p className="quiet">
@@ -151,7 +209,7 @@ export function PlanView({ plan }: { plan: Plan }) {
       )}
 
       {plan.hotel && (
-        <section>
+        <section id="hotel">
           <h2>Hotel</h2>
           <HotelRow h={plan.hotel} />
           <p className="quiet">
@@ -166,19 +224,23 @@ export function PlanView({ plan }: { plan: Plan }) {
         </section>
       )}
 
-      {plan.costs && plan.costs.lines.length > 0 && <CostTable c={plan.costs} />}
+      {hasCosts && <CostTable c={plan.costs!} />}
 
-      <section>
+      <section id="days">
         <h2>Day by day</h2>
         <div className="days">
           {plan.days.map((d, n) => (
             <section key={d.date} className="day">
-              <h3>{day(d.date)}<span>{d.title}</span></h3>
-              {d.weather && <p className="quiet">{weatherText(d.weather)}</p>}
+              <header>
+                <h3><span className="count">Day {n + 1}</span> {day(d.date)}</h3>
+                {d.title !== `Day ${n + 1}` && <p>{d.title}</p>}
+                {d.weather && <WeatherLine w={d.weather} />}
+              </header>
               <ol>
                 {d.items.map((it, i) => (
-                  <li key={i} className={it.kind}>
+                  <li key={i}>
                     <time>{it.start}</time>
+                    <Kind kind={it.kind} />
                     <div>
                       <strong>{it.title}</strong>
                       {it.place && <span className="quiet">{it.place.address || it.place.about}</span>}
@@ -188,8 +250,9 @@ export function PlanView({ plan }: { plan: Plan }) {
                   </li>
                 ))}
                 {n === plan.days.length - 1 && plan.flight?.round_trip && (
-                  <li className="flight">
+                  <li>
                     <time>Later</time>
+                    <Kind kind="flight" />
                     <div>
                       <strong>Flight home, {plan.flight.to} to {plan.flight.from}</strong>
                       <span>It is part of the return price. Roamly does not know its time, so pick one that fits this day when you book.</span>
@@ -205,16 +268,16 @@ export function PlanView({ plan }: { plan: Plan }) {
       {hasMap && <Suspense fallback={null}><DayMap days={plan.days} /></Suspense>}
 
       {plan.tips.length > 0 && (
-        <section>
+        <section id="tips">
           <h2>Good to know</h2>
-          <ul>{plan.tips.map((t, i) => (
+          <ul className="tips">{plan.tips.map((t, i) => (
             <li key={i}>{t.text} {t.page && <span className="quiet">(<Out url={t.page.url}>{t.page.title}</Out>)</span>}</li>
           ))}</ul>
         </section>
       )}
       <section>
         <h2>Sources</h2>
-        <ul>{plan.sources.map((s) => (
+        <ul className="sources">{plan.sources.map((s) => (
           <li key={s.name}><Out url={s.url}>{s.name}</Out> <span className="quiet">checked {time(s.checked_at)}</span></li>
         ))}</ul>
       </section>
