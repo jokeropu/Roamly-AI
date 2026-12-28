@@ -46,9 +46,9 @@ func service(t *testing.T, live bool, h http.HandlerFunc) *Service {
 	return &Service{Live: live, HTTP: srv.Client(), Cache: &memCache{data: map[string][]byte{}, used: map[string]int{}},
 		Now:    func() time.Time { return time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC) },
 		Keys:   Keys{"serp-secret", "geo-secret", "tav-secret", "nui-secret"},
-		Limits: Limits{SerpAPI: 2, Geoapify: 5, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
+		Limits: Limits{SerpAPI: 2, Geoapify: 50, Wikidata: 20, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
 		Base: BaseURLs{SerpAPI: srv.URL + "/serp", Geocode: srv.URL + "/geocode", Forecast: srv.URL + "/forecast",
-			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", Tavily: srv.URL + "/tavily",
+			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", GeoapifySearch: srv.URL + "/geosearch", Wikidata: srv.URL + "/wikidata", NASA: srv.URL + "/nasa", Tavily: srv.URL + "/tavily",
 			Nuitee: srv.URL + "/nuitee", Frankfurter: srv.URL + "/fx"}, GuestNationality: "US"}
 }
 
@@ -118,7 +118,7 @@ func TestFailureIsHonestAndHidesKeys(t *testing.T) {
 func meteo(t *testing.T, want string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/geocode" {
-			w.Write([]byte(`{"results":[{"latitude":37,"longitude":-90,"country":"United States","country_code":"US"},{"latitude":48.8,"longitude":2.3,"country":"France","country_code":"FR"}]}`))
+			w.Write([]byte(`{"results":[{"name":"Paris","latitude":37,"longitude":-90,"country":"United States","country_code":"US"},{"name":"Paris","latitude":48.8,"longitude":2.3,"country":"France","country_code":"FR"}]}`))
 			return
 		}
 		if got := r.URL.Path + " " + r.URL.Query().Get("start_date") + " " + r.URL.Query().Get("latitude"); got != want {
@@ -130,11 +130,11 @@ func meteo(t *testing.T, want string) http.HandlerFunc {
 
 func TestWeatherPicksCountryAndSource(t *testing.T) {
 	s := service(t, true, meteo(t, "/forecast 2027-01-12 48.8"))
-	if r := s.Weather(context.Background(), WeatherQuery{"Paris, France", "2027-01-12", "2027-01-13"}); len(r.Items) != 1 || r.Items[0].Kind != "forecast" {
+	if r := s.Weather(context.Background(), WeatherQuery{Place: "Paris, France", StartDate: "2027-01-12", EndDate: "2027-01-13"}); len(r.Items) != 1 || r.Items[0].Kind != "forecast" {
 		t.Errorf("near dates: %+v", r)
 	}
 	s = service(t, true, meteo(t, "/archive 2026-06-01 48.8"))
-	r := s.Weather(context.Background(), WeatherQuery{"Paris, France", "2027-06-01", "2027-06-02"})
+	r := s.Weather(context.Background(), WeatherQuery{Place: "Paris, France", StartDate: "2027-06-01", EndDate: "2027-06-02"})
 	if len(r.Items) != 1 || r.Items[0].Kind != "last_year" || r.Items[0].Date != "2027-06-01" || r.Items[0].RainChance != nil {
 		t.Errorf("distant dates: %+v", r)
 	}
@@ -144,7 +144,7 @@ func TestPlacesAndWeb(t *testing.T) {
 	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/geocode":
-			w.Write([]byte(`{"results":[{"latitude":35,"longitude":139,"country":"Japan"}]}`))
+			w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139,"country":"Japan"}]}`))
 		case "/geo":
 			w.Write([]byte(`{"features":[{"properties":{"name":"Senso-ji","formatted":"Asakusa","lat":35.7,"lon":139.8,"place_id":"p1"}},{"properties":{"formatted":"no name"}}]}`))
 		case "/tavily":
@@ -196,7 +196,11 @@ func TestHotels(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/geocode" {
-				w.Write([]byte(`{"results":[{"latitude":35,"longitude":139,"country":"Japan"}]}`))
+				w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139,"country":"Japan"}]}`))
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/fx") {
+				w.WriteHeader(http.StatusNotFound) // without a rate, Hotel B cannot be priced
 				return
 			}
 			var in struct {
@@ -222,7 +226,7 @@ func TestHotels(t *testing.T) {
 func TestNoHotelsIsUnavailable(t *testing.T) {
 	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/geocode" {
-			w.Write([]byte(`{"results":[{"latitude":35,"longitude":139}]}`))
+			w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139}]}`))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

@@ -1,7 +1,10 @@
 // Package travel fetches flights, weather, places and web pages in one result format.
 package travel
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // Result wraps every tool answer. Status "unavailable" always has a reason, and
 // Sample marks invented data so it can never be mistaken for a real price.
@@ -40,7 +43,21 @@ type Flight struct {
 	PriceCovers string  `json:"price_covers"`
 }
 
+// Near is roughly where a place is, to tell apart places with the same name. Both zero means not known.
+type Near struct {
+	Lat float64 `json:"near_lat,omitempty" jsonschema:"rough latitude of the place"`
+	Lon float64 `json:"near_lon,omitempty" jsonschema:"rough longitude of the place"`
+}
+
+func (n Near) point() *point {
+	if n == (Near{}) || math.Abs(n.Lat) > 90 || math.Abs(n.Lon) > 180 {
+		return nil
+	}
+	return &point{n.Lat, n.Lon}
+}
+
 type WeatherQuery struct {
+	Near
 	Place     string `json:"place" jsonschema:"city and country, for example Kyoto, Japan"`
 	StartDate string `json:"start_date" jsonschema:"YYYY-MM-DD"`
 	EndDate   string `json:"end_date" jsonschema:"YYYY-MM-DD"`
@@ -56,9 +73,11 @@ type WeatherDay struct {
 }
 
 type PlaceQuery struct {
+	Near
 	Place    string `json:"place" jsonschema:"city and country to search in"`
 	Category string `json:"category" jsonschema:"one of sights, museums, food, nature, shopping, entertainment"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 15"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 40"`
+	Diet     string `json:"diet,omitempty" jsonschema:"for food only: vegetarian, vegan, halal or kosher"`
 }
 
 type Place struct {
@@ -66,11 +85,14 @@ type Place struct {
 	Name     string  `json:"name"`
 	Category string  `json:"category"`
 	Address  string  `json:"address"`
+	About    string  `json:"about,omitempty" jsonschema:"one line on what it is"`
+	Diet     string  `json:"diet,omitempty" jsonschema:"the diet that the source says it caters for"`
 	Lat      float64 `json:"lat"`
 	Lon      float64 `json:"lon"`
 }
 
 type HotelQuery struct {
+	Near
 	Place      string `json:"place" jsonschema:"city and country to stay in"`
 	CheckIn    string `json:"check_in" jsonschema:"YYYY-MM-DD"`
 	CheckOut   string `json:"check_out" jsonschema:"YYYY-MM-DD"`
@@ -81,21 +103,22 @@ type HotelQuery struct {
 // Hotel is one offer. Total is paid to book the whole stay for everyone, and
 // PayAtHotel is charged on top by the hotel.
 type Hotel struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Address    string  `json:"address"`
-	Stars      float64 `json:"stars,omitempty"`
-	Rating     float64 `json:"rating,omitempty" jsonschema:"guest score out of 10"`
-	Room       string  `json:"room"`
-	Board      string  `json:"board"`
-	Refundable bool    `json:"refundable"`
-	CheckIn    string  `json:"check_in"`
-	CheckOut   string  `json:"check_out"`
-	Nights     int     `json:"nights"`
-	Rooms      int     `json:"rooms"`
-	Total      float64 `json:"total"`
-	PayAtHotel float64 `json:"pay_at_hotel"`
-	Currency   string  `json:"currency"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Address     string  `json:"address"`
+	Stars       float64 `json:"stars,omitempty"`
+	Rating      float64 `json:"rating,omitempty" jsonschema:"guest score out of 10"`
+	Room        string  `json:"room"`
+	Board       string  `json:"board"`
+	Refundable  bool    `json:"refundable"`
+	CheckIn     string  `json:"check_in"`
+	CheckOut    string  `json:"check_out"`
+	Nights      int     `json:"nights"`
+	Rooms       int     `json:"rooms"`
+	Total       float64 `json:"total"`
+	PayAtHotel  float64 `json:"pay_at_hotel"`
+	FeeCurrency string  `json:"fee_currency,omitempty" jsonschema:"set when the hotel charges pay_at_hotel in another currency, so the amount is converted"`
+	Currency    string  `json:"currency"`
 }
 
 type RateQuery struct {

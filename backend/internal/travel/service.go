@@ -25,7 +25,7 @@ type Cache interface {
 
 type Keys struct{ SerpAPI, Geoapify, Tavily, Nuitee string }
 
-type Limits struct{ SerpAPI, Geoapify, Tavily, OpenMeteo, Nuitee, Frankfurter int }
+type Limits struct{ SerpAPI, Geoapify, Tavily, OpenMeteo, Nuitee, Frankfurter, Wikidata int }
 
 type Service struct {
 	Live   bool
@@ -37,20 +37,25 @@ type Service struct {
 	Base   BaseURLs
 	// GuestNationality is a two-letter country code. Some hotel prices depend on it.
 	GuestNationality string
+	// BusyWait is how long to wait before asking a busy public service again.
+	BusyWait time.Duration
 }
 
 // BaseURLs can be replaced in tests.
-type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, Tavily, Nuitee, Frankfurter string }
+type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, GeoapifySearch, Tavily, Nuitee, Frankfurter, Wikidata, NASA string }
 
 var DefaultURLs = BaseURLs{
-	SerpAPI:     "https://serpapi.com/search.json",
-	Geocode:     "https://geocoding-api.open-meteo.com/v1/search",
-	Forecast:    "https://api.open-meteo.com/v1/forecast",
-	Archive:     "https://archive-api.open-meteo.com/v1/archive",
-	Geoapify:    "https://api.geoapify.com/v2/places",
-	Tavily:      "https://api.tavily.com/search",
-	Nuitee:      "https://api.liteapi.travel/v3.0/hotels/rates",
-	Frankfurter: "https://api.frankfurter.dev/v2/rate",
+	SerpAPI:        "https://serpapi.com/search.json",
+	Geocode:        "https://geocoding-api.open-meteo.com/v1/search",
+	Forecast:       "https://api.open-meteo.com/v1/forecast",
+	Archive:        "https://archive-api.open-meteo.com/v1/archive",
+	Geoapify:       "https://api.geoapify.com/v2/places",
+	GeoapifySearch: "https://api.geoapify.com/v1/geocode/search",
+	Tavily:         "https://api.tavily.com/search",
+	Nuitee:         "https://api.liteapi.travel/v3.0/hotels/rates",
+	Wikidata:       "https://query.wikidata.org/sparql",
+	NASA:           "https://power.larc.nasa.gov/api/temporal/daily/point",
+	Frankfurter:    "https://api.frankfurter.dev/v2/rate",
 }
 
 // unavailable is a failure that is safe to show to the traveller.
@@ -63,9 +68,10 @@ const maxTripDays = 30
 var (
 	flightCurrencies = []string{"USD", "EUR", "GBP", "INR", "AUD", "CAD", "JPY", "SGD", "AED", "CHF"}
 	iata             = regexp.MustCompile(`^[A-Z]{3}$`)
+	diets            = []string{"vegetarian", "vegan", "halal", "kosher"}
 	category         = map[string]string{
 		"sights":        "tourism.sights,tourism.attraction",
-		"museums":       "entertainment.museum,entertainment.culture",
+		"museums":       "entertainment.museum,entertainment.culture.gallery",
 		"food":          "catering.restaurant,catering.cafe",
 		"nature":        "natural,leisure.park",
 		"shopping":      "commercial.marketplace,commercial.shopping_mall",
@@ -99,6 +105,8 @@ type found[T any] struct {
 	items []T
 	link  string
 	test  bool
+	// source replaces the usual name of the source.
+	source string
 }
 
 // answer checks the cache, calls the provider and turns every failure into an "unavailable" result.
@@ -120,14 +128,17 @@ func answer[T any](ctx context.Context, s *Service, name string, query any, ttl 
 			return hit
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	got, err := live(ctx)
 	if err != nil {
 		res.Status, res.Reason = "unavailable", source+" could not be reached"
 		var u unavailable
+		var status httpStatus
 		if errors.As(err, &u) {
 			res.Reason = string(u)
+		} else if errors.As(err, &status) {
+			res.Reason = source + status.meaning()
 		}
 		slog.Warn("provider call failed", "tool", name, "error", err)
 		return res
@@ -137,6 +148,9 @@ func answer[T any](ctx context.Context, s *Service, name string, query any, ttl 
 		return res
 	}
 	res.Items, res.SourceURL, res.Sample = got.items, got.link, got.test
+	if got.source != "" {
+		res.Source = got.source
+	}
 	if got.test {
 		res.Source += " (test data)"
 	}
@@ -186,7 +200,7 @@ func (s *Service) Weather(ctx context.Context, q WeatherQuery) Result[WeatherDay
 	}
 	return answer(ctx, s, "weather", q, 3*time.Hour, "Open-Meteo",
 		func() []WeatherDay { return sampleWeather(q.Place, a, b) },
-		func(ctx context.Context) (found[WeatherDay], error) { return s.meteo(ctx, q.Place, a, b) })
+		func(ctx context.Context) (found[WeatherDay], error) { return s.weather(ctx, q, a, b) })
 }
 
 func (s *Service) Places(ctx context.Context, q PlaceQuery) Result[Place] {
@@ -201,12 +215,15 @@ func (s *Service) Places(ctx context.Context, q PlaceQuery) Result[Place] {
 	if strings.TrimSpace(q.Place) == "" {
 		return refuse[Place](s, unavailable("place is required"))
 	}
-	if q.Limit < 1 || q.Limit > 15 {
-		q.Limit = 10
+	if q.Limit < 1 || q.Limit > 40 {
+		q.Limit = 12
+	}
+	if q.Category != "food" || !slices.Contains(diets, q.Diet) {
+		q.Diet = ""
 	}
 	return answer(ctx, s, "places", q, 7*24*time.Hour, "Geoapify",
 		func() []Place { return samplePlaces(q) },
-		func(ctx context.Context) (found[Place], error) { return s.geoapify(ctx, q) })
+		func(ctx context.Context) (found[Place], error) { return s.places(ctx, q) })
 }
 
 func (s *Service) Hotels(ctx context.Context, q HotelQuery) Result[Hotel] {

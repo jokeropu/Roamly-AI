@@ -75,9 +75,9 @@ func run() error {
 	}
 	server := newServer(&travel.Service{
 		Live: cfg.Mode == "live", Cache: travel.PGCache{Pool: pool}, HTTP: &http.Client{}, Now: time.Now, Base: travel.DefaultURLs,
-		GuestNationality: cfg.Nationality,
-		Keys:             travel.Keys{SerpAPI: cfg.SerpAPIKey, Geoapify: cfg.GeoapifyKey, Tavily: cfg.TavilyKey, Nuitee: cfg.NuiteeKey},
-		Limits:           travel.Limits{SerpAPI: cfg.SerpAPILimit, Geoapify: cfg.GeoLimit, Tavily: cfg.TavilyLimit, OpenMeteo: cfg.MeteoLimit, Nuitee: cfg.NuiteeLimit, Frankfurter: cfg.RateLimit},
+		GuestNationality: cfg.Nationality, BusyWait: 5 * time.Second,
+		Keys:   travel.Keys{SerpAPI: cfg.SerpAPIKey, Geoapify: cfg.GeoapifyKey, Tavily: cfg.TavilyKey, Nuitee: cfg.NuiteeKey},
+		Limits: travel.Limits{SerpAPI: cfg.SerpAPILimit, Geoapify: cfg.GeoLimit, Tavily: cfg.TavilyLimit, OpenMeteo: cfg.MeteoLimit, Nuitee: cfg.NuiteeLimit, Frankfurter: cfg.RateLimit, Wikidata: cfg.WikidataLimit},
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })

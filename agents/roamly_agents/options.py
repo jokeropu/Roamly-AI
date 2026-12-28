@@ -28,7 +28,7 @@ BRIEF = {
         "pay_at_hotel",
         "currency",
     ),
-    "search_places": ("id", "name", "category", "address"),
+    "search_places": ("id", "name", "category", "address", "about", "diet"),
     "search_web": ("id", "title", "excerpt"),
     "get_weather": ("date", "kind", "min_c", "max_c", "rain_chance", "rain_mm"),
 }

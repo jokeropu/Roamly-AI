@@ -42,6 +42,8 @@ LABELS = {
     "costs": "Adding up costs",
     "reviewer": "Reviewing the plan",
 }
+# Missing museums are not mentioned, because small towns have none and code asks for them on every trip.
+CATEGORY_NAMES = {"sights": "sights", "food": "restaurants"}
 TOOLS = {
     "flights": ("search_flights",),
     "stays": ("search_hotels",),
@@ -167,6 +169,11 @@ def build_graph(
         shown = {"plan": base["draft"], "options": [brief(r) for r in base["results"]]}
         wanted = await brain.revise(old, shown, change, answers, now(), m)
         trip = wanted.trip
+        moved = trip.destination_city != old.destination_city
+        if not moved:
+            trip.destination_lat, trip.destination_lon = old.destination_lat, old.destination_lon
+        elif (trip.destination_lat, trip.destination_lon) == (old.destination_lat, old.destination_lon):
+            trip.destination_lat = trip.destination_lon = 0  # copied from the old city
         trip.on_topic = wanted.on_topic
         said = " ".join([change, *(a["answer"] for a in answers)])
         trip.changes = [*old.changes, said]
@@ -184,7 +191,6 @@ def build_graph(
             emit("agent.finished", "revise", summary=summary)
             return update
 
-        moved = trip.destination_city != old.destination_city
         agents = search_again(old, trip, base["results"], list(wanted.search_again))
         on = allowed(trip)
         # New flight and hotel results replace old ones, whose prices are out of date. New places add to the old ones.
@@ -232,12 +238,15 @@ def build_graph(
             emit("agent.started", name)
             trip, m = TripRequest(**state["trip"]), meter(state)
             results: list[dict[str, Any]] = []
+            by_category: dict[str, dict[str, Any]] = {}
 
             async def search(tool: str, args: dict[str, Any]) -> dict[str, Any]:
                 full = args | fixed_args(tool, trip)
                 emit("tool.called", name, tool=tool)
                 res = screen(await tools.call(tool, full))
                 results.append(res)
+                if "category" in args:
+                    by_category[args["category"]] = res
                 return res
 
             failed = False
@@ -248,12 +257,22 @@ def build_graph(
                 failed = True
             found = sum(len(r["items"]) for r in results)
             notices = []
-            if not found:
-                reasons = [r["reason"] for r in results if r.get("reason")]
+            # Web advice alone does not give the traveller anywhere to go, so it does not hide missing places.
+            main = [r for r in results if r["tool"] == TOOLS[name][0]]
+            main_found = any(r["items"] for r in main)
+            if not main_found:
+                reasons = [r["reason"] for r in main if r.get("reason")]
                 why = reasons[0] if reasons else "the search did not finish"
                 notices = [f"{topic(name)}: unavailable, because {why}."]
-            elif failed:
-                notices = [f"{LABELS[name]}: the search stopped early, so options may be limited."]
+            else:
+                # One kind of place can be missing while the others were found.
+                notices = [
+                    f"{topic(name)}: no {CATEGORY_NAMES[c]}, because {r['reason']}."
+                    for c, r in by_category.items()
+                    if c in CATEGORY_NAMES and not r["items"] and r.get("reason")
+                ]
+            if main_found and failed:
+                notices += [f"{LABELS[name]}: the search stopped early, so options may be limited."]
             emit("agent.finished", name, ok=bool(found), summary=f"{found} results" if found else "Unavailable")
             return {"results": results, "notices": notices, "usage": m.usage()}
 
@@ -270,9 +289,10 @@ def build_graph(
             return await search(tool, args)
 
         await brain.find_activities(trip, noted, m)
-        # The forecast is not known yet, so there must be somewhere to go when it rains.
-        if "museums" not in asked:
-            await search("search_places", {"category": "museums"})
+        # A plan always needs these. Museums are for rain, because the forecast is not known yet.
+        for category in ("sights", "food", "museums"):
+            if category not in asked:
+                await search("search_places", {"category": category})
 
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
@@ -392,9 +412,17 @@ def fixed_args(tool: str, trip: TripRequest) -> dict[str, Any]:
         back = {"return_date": dates[-1]} if len(dates) > 1 else {}
         return {"depart_date": dates[0], "adults": trip.travellers, "currency": trip.currency, **back}
     if tool == "search_hotels":
-        return {"place": trip.place, "check_in": dates[0], "check_out": dates[-1], "travellers": trip.travellers}
+        return {
+            "place": trip.place,
+            **trip.near,
+            "check_in": dates[0],
+            "check_out": dates[-1],
+            "travellers": trip.travellers,
+        }
     if tool == "get_weather":
-        return {"place": trip.place, "start_date": dates[0], "end_date": dates[-1]}
+        return {"place": trip.place, **trip.near, "start_date": dates[0], "end_date": dates[-1]}
     if tool == "search_places":
-        return {"place": trip.place, "limit": 12}
+        diet = {"diet": trip.diet} if trip.diet else {}
+        # Two or three stops a day, without visiting anything twice.
+        return {"place": trip.place, **trip.near, **diet, "limit": min(max(12, 3 * trip.days), 40)}
     return {}

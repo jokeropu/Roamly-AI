@@ -39,9 +39,9 @@ Edit `.env`, then run `docker compose up --build` again.
 | --- | --- |
 | `MODEL_PROVIDER=google` and `GOOGLE_API_KEY` | Gemini as the agents' model |
 | `MODEL_PROVIDER=groq` and `GROQ_API_KEY` | GPT-OSS on Groq as the agents' model |
-| `TRAVEL_DATA_MODE=live` | Real weather from Open-Meteo and exchange rates from Frankfurter |
+| `TRAVEL_DATA_MODE=live` | Real weather (Open-Meteo, or NASA when that is over its limit), exchange rates (Frankfurter), and the best-known sights and museums (Wikidata) |
 | `SERPAPI_API_KEY` | Real flight prices, in live mode |
-| `GEOAPIFY_API_KEY` | Real places, in live mode |
+| `GEOAPIFY_API_KEY` | Restaurants, shops, parks and smaller sights, in live mode. Also finds cities that Open-Meteo does not know |
 | `TAVILY_API_KEY` | Web advice, in live mode |
 | `NUITEE_API_KEY` | Hotels, in live mode. Sandbox keys return test hotels, and the plan says so |
 | `FALLBACK_PROVIDER` | The backup for when the main model is busy. With Gemini it is a lighter Gemini model on the same key, unless you set `groq` (with its key) or `none`. The free plan allowed only 20 requests a day for the main Gemini model in December 2026, which is two or three trips, so keep a backup |
@@ -120,7 +120,7 @@ A share link shows one version, chosen by its owner, to anyone who has the link.
 needs, changes and reviewer notes. Stopping it ends the link for good.
 
 The calendar file uses the local time of each place. For a PDF, use "Print or save as PDF" and choose PDF as the
-printer. The map appears when a plan has places with known positions, which needs `GEOAPIFY_API_KEY` in live mode.
+printer. The map appears when a plan has places with known positions, which needs live mode.
 Map images come from OpenStreetMap, whose servers then see the visitor's address and the area shown. Its
 [policy](https://operations.osmfoundation.org/policies/tiles/) allows light use only, so set `MAP_TILE_URL` to a paid
 provider for a busy site, or to `off`.
@@ -151,6 +151,9 @@ It uses your model and travel data settings, so it counts towards your daily lim
 ```sh
 # Go, with a PostgreSQL database for the API tests
 cd backend && TEST_DATABASE_URL=postgres://user:password@localhost:5432/roamly_test go test -race ./...
+
+# The free travel services for 50 cities, over the internet. Takes about 8 minutes
+cd backend && go test -tags live -run LiveCities -v ./internal/travel
 
 # Python
 cd agents && uv sync && uv run pytest && uv run ruff check . && uv run mypy roamly_agents
