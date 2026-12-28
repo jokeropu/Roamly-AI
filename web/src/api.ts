@@ -57,7 +57,7 @@ export type Costs = {
   budget: number | null;
   budget_note?: string;
   // The writer's guesses, which are not in the total.
-  estimate?: { lines: { label: string; amount: number }[]; total: number } | null;
+  estimate?: { lines: { label: string; amount: number }[]; total: number; note?: string } | null;
   left?: number;
   left_per_person_per_day?: number;
 };
