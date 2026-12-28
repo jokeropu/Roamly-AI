@@ -62,6 +62,8 @@ def problems(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> 
             previous_end = it.end if it.end > it.start else "23:59"
             if it.option_id and it.option_id not in places | flights | hotels:
                 out.append(f"{day.date}: option_id {it.option_id} does not exist")
+            if it.kind == "meal" and clashes(places.get(it.option_id, {"name": ""}), trip.diet):
+                out.append(f"{day.date}: '{it.title}' does not suit a {trip.diet} traveller, so use another restaurant")
     out += unsafe_parts(draft, trip)
     out += [f"source_id {t.source_id} does not exist" for t in draft.tips if t.source_id and t.source_id not in pages]
     return out
@@ -114,6 +116,21 @@ _ANY_MEAL = re.compile(
     r"(?:(?:vegetarian|vegan|halal|kosher|local|light|late|early) )?(lunch|dinner)(?: nearby| near (?!.*\bhotel\b).+)?",
     re.I,
 )
+
+
+_MEAT = re.compile(
+    r"\b(sea ?food|steak\w*|bbq|barbe[cq]ue|kebabs?|fish\w*|crabs?|lobsters?|oysters?|prawns?|sushi|chicken|duck|beef"
+    r"|mutton|pork|meat\w*|ribs?)\b",
+    re.I,
+)
+_PORK = re.compile(r"\b(pork|ham|bacon|bak kut teh)\b", re.I)
+
+
+def clashes(place: dict[str, Any], diet: str) -> bool:
+    """A restaurant whose own name speaks against the diet, unless its source says that it caters for it."""
+    if not diet or place.get("category", "food") != "food" or place.get("diet") == diet:
+        return False
+    return bool((_MEAT if diet in ("vegan", "vegetarian") else _PORK).search(place["name"]))
 
 
 def closed(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[str, Item, str]]:
@@ -174,8 +191,11 @@ def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, 
 
 def seat(meal: Item, options: list[dict[str, Any]], used: set[str], diet: str) -> None:
     """Put the first unused restaurant into a meal, one that is known to suit the diet if there is any."""
-    fresh = sorted((o for o in options if o["id"] not in used), key=lambda o: bool(diet) and o.get("diet") != diet)
+    fresh = [o for o in options if o["id"] not in used and not clashes(o, diet)]
+    fresh.sort(key=lambda o: bool(diet) and o.get("diet") != diet)
     if not fresh:
+        if diet:
+            meal.note = f"Look for a place with {diet} dishes."
         return
     place = fresh[0]
     kind = "Lunch" if "lunch" in meal.title.lower() else "Dinner"
@@ -208,6 +228,9 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
                 continue
             if it.option_id not in places | flights | hotels:
                 it.option_id = ""
+            if it.kind == "meal" and clashes(places.get(it.option_id, {"name": ""}), trip.diet):
+                it.option_id, it.note = "", ""
+                it.title = "Lunch nearby" if it.start < "16:00" else "Dinner nearby"
             previous_end = it.end if it.end > it.start else "23:59"
             kept.append(it)
         day.items = kept
