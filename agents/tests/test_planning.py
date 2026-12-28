@@ -1,4 +1,5 @@
 from roamly_agents.brain import SampleBrain
+from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
 from roamly_agents.planning import problems, repair, repeated
 
@@ -47,14 +48,14 @@ def test_overnight_flight_blocks_the_rest_of_the_day():
     assert any("overlaps" in p for p in problems(d, TRIP, []))
 
 
-async def test_museums_are_always_looked_up(harness):
+async def test_sights_food_and_museums_are_always_looked_up(harness):
     class OnlyFood(SampleBrain):
         async def find_activities(self, trip, search, m):
             await search("search_places", {"category": "food"})
 
     h = harness(brain=OnlyFood())
     await h.run()
-    assert [a["category"] for t, a in h.tools.calls if t == "search_places"] == ["food", "museums"]
+    assert [a["category"] for t, a in h.tools.calls if t == "search_places"] == ["food", "sights", "museums"]
 
 
 def test_a_sight_visited_twice_is_sent_back_but_a_meal_is_not():
@@ -73,3 +74,15 @@ async def test_a_long_sample_trip_repeats_no_sights(harness):
     day_items = [i for d in events[-1]["data"]["plan"]["days"] for i in d["items"]]
     visits = [i["option_id"] for i in day_items if i["kind"] == "activity"]
     assert len(visits) == len(set(visits)) == 6
+
+
+def test_place_searches_get_a_rough_position_a_diet_and_enough_places():
+    trip = TRIP.model_copy(
+        update={"destination_lat": 41.9, "destination_lon": 12.5, "needs": ["Vegetarian food"], "days": 10}
+    )
+    near = {"near_lat": 41.9, "near_lon": 12.5}
+    assert fixed_args("search_places", trip) == {"place": "Rome", **near, "diet": "vegetarian", "limit": 30}
+    assert fixed_args("get_weather", trip).items() >= near.items()
+    assert fixed_args("search_hotels", trip).items() >= near.items()
+    odd = TRIP.model_copy(update={"destination_lat": 412.0})
+    assert fixed_args("search_places", odd) == {"place": "Rome", "limit": 12}

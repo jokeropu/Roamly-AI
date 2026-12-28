@@ -1,6 +1,11 @@
 package travel
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+)
 
 // otherNames are country names in common use that differ from the ones the place services give. The key is the ISO code.
 var otherNames = map[string][]string{
@@ -30,11 +35,35 @@ var otherNames = map[string][]string{
 	"VN": {"viet nam"},
 }
 
-var plainLetters = strings.NewReplacer("ü", "u", "ô", "o", "ç", "c", "é", "e", "ã", "a", "í", "i", "’", "'", ".", "")
+var plainLetters = strings.NewReplacer("ø", "o", "ł", "l", "đ", "d", "ı", "i", "æ", "ae", "ß", "ss", "’", "'", "‘", "'", ".", "", "-", " ")
+
+// plain makes names comparable: no accents, capital letters, hyphens or full stops.
+func plain(s string) string {
+	var b strings.Builder
+	for _, r := range norm.NFD.String(strings.ToLower(strings.TrimSpace(s))) {
+		if !unicode.Is(unicode.Mn, r) {
+			b.WriteRune(r)
+		}
+	}
+	return plainLetters.Replace(b.String())
+}
+
+// latin says whether most letters of a name are ones that a reader of English can read.
+func latin(s string) bool {
+	yes, all := 0, 0
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			all++
+			if unicode.Is(unicode.Latin, r) {
+				yes++
+			}
+		}
+	}
+	return yes*2 >= all
+}
 
 func plainCountry(s string) string {
-	s = plainLetters.Replace(strings.ToLower(strings.TrimSpace(s)))
-	return strings.TrimPrefix(strings.TrimPrefix(s, "the "), "republic of ")
+	return strings.TrimPrefix(strings.TrimPrefix(plain(s), "the "), "republic of ")
 }
 
 // sameCountry says whether a traveller's or model's word for a country means the one that a service returned.

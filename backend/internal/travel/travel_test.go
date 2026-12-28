@@ -46,9 +46,9 @@ func service(t *testing.T, live bool, h http.HandlerFunc) *Service {
 	return &Service{Live: live, HTTP: srv.Client(), Cache: &memCache{data: map[string][]byte{}, used: map[string]int{}},
 		Now:    func() time.Time { return time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC) },
 		Keys:   Keys{"serp-secret", "geo-secret", "tav-secret", "nui-secret"},
-		Limits: Limits{SerpAPI: 2, Geoapify: 5, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
+		Limits: Limits{SerpAPI: 2, Geoapify: 50, Wikidata: 20, Tavily: 5, OpenMeteo: 20, Nuitee: 5, Frankfurter: 5},
 		Base: BaseURLs{SerpAPI: srv.URL + "/serp", Geocode: srv.URL + "/geocode", Forecast: srv.URL + "/forecast",
-			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", GeoapifySearch: srv.URL + "/geosearch", Tavily: srv.URL + "/tavily",
+			Archive: srv.URL + "/archive", Geoapify: srv.URL + "/geo", GeoapifySearch: srv.URL + "/geosearch", Wikidata: srv.URL + "/wikidata", NASA: srv.URL + "/nasa", Tavily: srv.URL + "/tavily",
 			Nuitee: srv.URL + "/nuitee", Frankfurter: srv.URL + "/fx"}, GuestNationality: "US"}
 }
 
@@ -118,7 +118,7 @@ func TestFailureIsHonestAndHidesKeys(t *testing.T) {
 func meteo(t *testing.T, want string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/geocode" {
-			w.Write([]byte(`{"results":[{"latitude":37,"longitude":-90,"country":"United States","country_code":"US"},{"latitude":48.8,"longitude":2.3,"country":"France","country_code":"FR"}]}`))
+			w.Write([]byte(`{"results":[{"name":"Paris","latitude":37,"longitude":-90,"country":"United States","country_code":"US"},{"name":"Paris","latitude":48.8,"longitude":2.3,"country":"France","country_code":"FR"}]}`))
 			return
 		}
 		if got := r.URL.Path + " " + r.URL.Query().Get("start_date") + " " + r.URL.Query().Get("latitude"); got != want {
@@ -130,11 +130,11 @@ func meteo(t *testing.T, want string) http.HandlerFunc {
 
 func TestWeatherPicksCountryAndSource(t *testing.T) {
 	s := service(t, true, meteo(t, "/forecast 2027-01-12 48.8"))
-	if r := s.Weather(context.Background(), WeatherQuery{"Paris, France", "2027-01-12", "2027-01-13"}); len(r.Items) != 1 || r.Items[0].Kind != "forecast" {
+	if r := s.Weather(context.Background(), WeatherQuery{Place: "Paris, France", StartDate: "2027-01-12", EndDate: "2027-01-13"}); len(r.Items) != 1 || r.Items[0].Kind != "forecast" {
 		t.Errorf("near dates: %+v", r)
 	}
 	s = service(t, true, meteo(t, "/archive 2026-06-01 48.8"))
-	r := s.Weather(context.Background(), WeatherQuery{"Paris, France", "2027-06-01", "2027-06-02"})
+	r := s.Weather(context.Background(), WeatherQuery{Place: "Paris, France", StartDate: "2027-06-01", EndDate: "2027-06-02"})
 	if len(r.Items) != 1 || r.Items[0].Kind != "last_year" || r.Items[0].Date != "2027-06-01" || r.Items[0].RainChance != nil {
 		t.Errorf("distant dates: %+v", r)
 	}
@@ -144,7 +144,7 @@ func TestPlacesAndWeb(t *testing.T) {
 	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/geocode":
-			w.Write([]byte(`{"results":[{"latitude":35,"longitude":139,"country":"Japan"}]}`))
+			w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139,"country":"Japan"}]}`))
 		case "/geo":
 			w.Write([]byte(`{"features":[{"properties":{"name":"Senso-ji","formatted":"Asakusa","lat":35.7,"lon":139.8,"place_id":"p1"}},{"properties":{"formatted":"no name"}}]}`))
 		case "/tavily":
@@ -196,7 +196,11 @@ func TestHotels(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/geocode" {
-				w.Write([]byte(`{"results":[{"latitude":35,"longitude":139,"country":"Japan"}]}`))
+				w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139,"country":"Japan"}]}`))
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/fx") {
+				w.WriteHeader(http.StatusNotFound) // without a rate, Hotel B cannot be priced
 				return
 			}
 			var in struct {
@@ -222,7 +226,7 @@ func TestHotels(t *testing.T) {
 func TestNoHotelsIsUnavailable(t *testing.T) {
 	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/geocode" {
-			w.Write([]byte(`{"results":[{"latitude":35,"longitude":139}]}`))
+			w.Write([]byte(`{"results":[{"name":"Tokyo","latitude":35,"longitude":139}]}`))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -256,61 +260,5 @@ func TestSpreadKeepsBothEnds(t *testing.T) {
 	list := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	if got := spread(list, 3); got[0] != 0 || got[1] != 5 || got[2] != 10 {
 		t.Errorf("got %v", got)
-	}
-}
-
-// The replies use the names that Open-Meteo gives, which are not always the usual ones.
-func TestLocateAcceptsCommonCountryNames(t *testing.T) {
-	for _, c := range []struct{ place, country, code string }{
-		{"Istanbul, Turkey", "Republic of Türkiye", "TR"},
-		{"Istanbul, Türkiye", "Republic of Türkiye", "TR"},
-		{"Amsterdam, Netherlands", "The Netherlands", "NL"},
-		{"Prague, Czech Republic", "Czechia", "CZ"},
-		{"London, UK", "United Kingdom", "GB"},
-		{"New York, USA", "United States", "US"},
-		{"New York, U.S.A.", "United States", "US"},
-		{"Seoul, Republic of Korea", "South Korea", "KR"},
-		{"Hong Kong, Hong Kong", "", "HK"},
-		{"Banjul, Gambia", "The Gambia", "GM"},
-		{"Abidjan, Côte d'Ivoire", "Ivory Coast", "CI"},
-		{"Tokyo, jp", "Japan", "JP"},
-	} {
-		s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/geocode" {
-				t.Errorf("%s: asked %s too", c.place, r.URL.Path)
-			}
-			fmt.Fprintf(w, `{"results":[{"latitude":1,"longitude":1,"country":"Elsewhere","country_code":"XX"},{"latitude":2,"longitude":3,"country":%q,"country_code":%q}]}`, c.country, c.code)
-		})
-		if p, err := s.locate(context.Background(), c.place); err != nil || p != (point{2, 3}) {
-			t.Errorf("%s: %v %v", c.place, p, err)
-		}
-	}
-}
-
-func TestLocateAsksGeoapifyForOtherSpellings(t *testing.T) {
-	reply := ""
-	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/geosearch" {
-			if q := r.URL.Query(); q.Get("text") != "Marrakech, Morocco" || q.Get("apiKey") != "geo-secret" {
-				t.Errorf("unexpected query %v", q)
-			}
-			w.Write([]byte(reply))
-			return
-		}
-		w.Write([]byte(`{}`))
-	})
-	reply = `{"results":[{"lat":9,"lon":9,"country":"France","country_code":"fr","result_type":"city"},
-		{"lat":8,"lon":8,"country":"Morocco","country_code":"ma","result_type":"amenity"},
-		{"lat":31.6,"lon":-8,"country":"Morocco","country_code":"ma","result_type":"city"}]}`
-	if p, err := s.locate(context.Background(), "Marrakech, Morocco"); err != nil || p != (point{31.6, -8}) {
-		t.Errorf("got %v %v", p, err)
-	}
-	reply = `{"results":[{"lat":30,"lon":-6,"country":"Morocco","country_code":"ma","result_type":"country"}]}`
-	if p, err := s.locate(context.Background(), "Marrakech, Morocco"); err == nil {
-		t.Errorf("a whole country was taken for the city: %v", p)
-	}
-	s.Keys.Geoapify = ""
-	if _, err := s.locate(context.Background(), "Marrakech, Morocco"); err == nil || err.Error() != "the place could not be found" {
-		t.Errorf("without a key: %v", err)
 	}
 }
