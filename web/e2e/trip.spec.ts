@@ -66,6 +66,8 @@ test("a plan is changed twice, an earlier version is opened, and one is approved
   await page.getByRole("button", { name: "Change the plan" }).click();
   await expect(page.locator(".day")).toHaveCount(4);
   await expect(page.getByText("Days: 3 to 4")).toBeVisible();
+  await expect(page.getByText("Flight home, ")).toHaveCount(1);
+  await expect(page.locator(".day").last()).toContainText(/Flight home, [A-Z]{3} to [A-Z]{3}/);
   const items = await page.locator(".day li").count();
 
   await page.getByRole("button", { name: "A slower pace" }).click();
@@ -109,7 +111,7 @@ test("preferences fill a gap, and a shared link works without an account", async
   await page.getByLabel("Where to next?").fill(`3 days in Tokyo starting ${date(30)} with a budget of $4321`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
   await expect(page.getByText("You leave from Dhaka, your saved home city.")).toBeVisible();
-  await expect(page.locator(".day li")).toHaveCount(6);
+  await expect(page.locator(".day li")).toHaveCount(7); // two a day and the flight home
 
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Add to calendar" }).click();
