@@ -9,11 +9,17 @@ export const day = (iso: string) =>
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const money = (n: number, currency: string, digits = 0) => {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
+    return new Intl.NumberFormat(currency === "INR" ? "en-IN" : undefined, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
   } catch {
     return `${n} ${currency}`;
   }
 };
+
+/** A price in the currency of the plan's total. Without an exchange rate it stays as the source gave it. */
+function price(n: number, currency: string, c?: Costs) {
+  const rate = c && currency !== c.currency && c.rates.find((r) => r.from === currency && r.to === c.currency)?.rate;
+  return rate ? money(n * rate, c.currency) : money(n, currency);
+}
 
 /** Links come from outside services, so only web addresses are made clickable. */
 function Out({ url, children }: { url: string; children: string }) {
@@ -32,7 +38,7 @@ function moment(text: string) {
   return m ? { time: m[2]!, date: day(m[1]!) } : { time: text, date: "" };
 }
 
-function FlightRow({ f }: { f: Flight }) {
+function FlightRow({ f, c }: { f: Flight; c?: Costs }) {
   const [leave, arrive] = [moment(f.depart_at), moment(f.arrive_at)];
   const length = `${Math.floor(f.minutes / 60)}h ${f.minutes % 60}m`;
   return (
@@ -44,14 +50,14 @@ function FlightRow({ f }: { f: Flight }) {
       </div>
       <div className="stub">
         <span>{f.airline} <span className="quiet">{f.numbers}</span></span>
-        <strong>{money(f.price, f.currency)}</strong>
+        <strong>{price(f.price, f.currency, c)}</strong>
         <span className="quiet">{f.round_trip ? "return" : "one way"}, {f.price_covers}</span>
       </div>
     </div>
   );
 }
 
-function HotelRow({ h }: { h: Hotel }) {
+function HotelRow({ h, c }: { h: Hotel; c?: Costs }) {
   const facts = [
     h.stars ? `${h.stars} stars` : "",
     h.rating ? `rated ${h.rating.toFixed(1)}` : "",
@@ -68,8 +74,8 @@ function HotelRow({ h }: { h: Hotel }) {
       </div>
       <div className="stub">
         <span>{h.nights} {h.nights === 1 ? "night" : "nights"}, {h.rooms} {h.rooms === 1 ? "room" : "rooms"}</span>
-        <strong>{money(h.total, h.currency)}</strong>
-        {h.pay_at_hotel > 0 && <span className="quiet">plus {h.fee_currency ? "about " : ""}{money(h.pay_at_hotel, h.currency)} at the hotel{h.fee_currency ? `, charged in ${h.fee_currency}` : ""}</span>}
+        <strong>{price(h.total, h.currency, c)}</strong>
+        {h.pay_at_hotel > 0 && <span className="quiet">plus {h.fee_currency ? "about " : ""}{price(h.pay_at_hotel, h.currency, c)} at the hotel{h.fee_currency ? `, charged in ${h.fee_currency}` : ""}</span>}
       </div>
     </div>
   );
@@ -126,7 +132,6 @@ function CostTable({ c }: { c: Costs }) {
             <tr key={l.kind}>
               <th scope="row">
                 {(l.amount ?? 0) > 0 && <i className={`key ${l.kind}`} aria-hidden="true" />}{l.label}
-                {l.original && <span className="quiet"> {money(l.original.amount, l.original.currency, 2)}</span>}
               </th>
               <td>{l.amount === null ? "Not converted" : money(l.amount, c.currency, 2)}</td>
             </tr>
@@ -147,11 +152,38 @@ function CostTable({ c }: { c: Costs }) {
       </table>
       {c.missing.length > 0 && <p className="warn">Not in this total: {c.missing.join("; ")}.</p>}
       <p className="quiet">
-        {c.not_counted}
-        {c.budget !== null && !over && ` You have ${money(c.left_per_person_per_day ?? 0, c.currency)} per person per day for them.`}
-        {c.rates.map((r) => ` 1 ${r.from} = ${Number(r.rate.toPrecision(6))} ${r.to} on ${r.date}.`)}
+        {!c.estimate && c.not_counted}
+        {!c.estimate && c.budget !== null && !over && ` You have ${money(c.left_per_person_per_day ?? 0, c.currency)} per person per day for them.`}
+        {c.budget_note && ` ${c.budget_note}`}
+        {c.rates.filter((r) => !c.budget_note?.includes(`1 ${r.from} =`)).map((r) => ` 1 ${r.from} = ${Number(r.rate.toPrecision(6))} ${r.to} on ${r.date}.`)}
       </p>
+      {c.estimate && <Estimate c={c} e={c.estimate} />}
     </section>
+  );
+}
+
+/** Food, local transport and tickets. They stay out of the total above, because nobody looked them up. */
+function Estimate({ c, e }: { c: Costs; e: NonNullable<Costs["estimate"]> }) {
+  const left = c.budget === null ? null : c.budget - c.total - e.total;
+  return (
+    <>
+      <h3>Rough guess for the rest</h3>
+      <p className="quiet">The AI guessed these amounts for everyone on the trip. They were not looked up, so real prices can differ a lot.</p>
+      <table className="costs estimate">
+        <tbody>
+          {e.lines.map((l) => <tr key={l.label}><th scope="row">{l.label}</th><td>about {money(l.amount, c.currency)}</td></tr>)}
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">{c.missing.length ? "Everything so far" : "Whole trip"}</th><td>about {money(c.total + e.total, c.currency)}</td></tr>
+          {left !== null && (
+            <tr className={left < 0 ? "over" : ""}>
+              <th scope="row">{left < 0 ? "Over your budget by" : "Then left from your budget"}</th>
+              <td>about {money(Math.abs(left), c.currency)}</td>
+            </tr>
+          )}
+        </tfoot>
+      </table>
+    </>
   );
 }
 
@@ -203,14 +235,14 @@ export function PlanView({ plan }: { plan: Plan }) {
       {plan.flight && (
         <section id="flights">
           <h2>Flights</h2>
-          <FlightRow f={plan.flight} />
+          <FlightRow f={plan.flight} c={plan.costs} />
           <p className="quiet">
             <Out url={plan.flight.source_url}>{plan.flight.source}</Out>, checked {time(plan.flight.checked_at)}. Prices can change.
           </p>
           {plan.other_flights.length > 0 && (
             <details>
               <summary>{plan.other_flights.length} other {plan.other_flights.length === 1 ? "option" : "options"}</summary>
-              {plan.other_flights.map((f) => <FlightRow key={f.id} f={f} />)}
+              {plan.other_flights.map((f) => <FlightRow key={f.id} f={f} c={plan.costs} />)}
             </details>
           )}
         </section>
@@ -219,14 +251,14 @@ export function PlanView({ plan }: { plan: Plan }) {
       {plan.hotel && (
         <section id="hotel">
           <h2>Hotel</h2>
-          <HotelRow h={plan.hotel} />
+          <HotelRow h={plan.hotel} c={plan.costs} />
           <p className="quiet">
             <Out url={plan.hotel.source_url}>{plan.hotel.source}</Out>, checked {time(plan.hotel.checked_at)}. Prices can change.
           </p>
           {!!plan.other_hotels?.length && (
             <details>
               <summary>{plan.other_hotels.length} other {plan.other_hotels.length === 1 ? "hotel" : "hotels"}</summary>
-              {plan.other_hotels.map((h) => <HotelRow key={h.id} h={h} />)}
+              {plan.other_hotels.map((h) => <HotelRow key={h.id} h={h} c={plan.costs} />)}
             </details>
           )}
         </section>
@@ -281,6 +313,12 @@ export function PlanView({ plan }: { plan: Plan }) {
           <ul className="tips">{plan.tips.map((t, i) => (
             <li key={i}>{t.text} {t.page && <span className="quiet">(<Out url={t.page.url}>{t.page.title}</Out>)</span>}</li>
           ))}</ul>
+        </section>
+      )}
+      {plan.team && (
+        <section>
+          <h2>Who worked on this plan</h2>
+          <p>The supervisor agent chose these specialists: {plan.team.agents.join(", ").toLowerCase()}.{plan.team.reason && ` Its reason: “${plan.team.reason}”`}</p>
         </section>
       )}
       <section>

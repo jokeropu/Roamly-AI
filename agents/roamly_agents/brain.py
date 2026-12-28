@@ -17,7 +17,21 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
 from .budget import hotel_cost
-from .models import Agent, AgentChoice, Category, ClosingDays, Day, Draft, Item, Review, Revision, Tip, TripRequest
+from .models import (
+    CURRENCY,
+    Agent,
+    AgentChoice,
+    Category,
+    ClosingDays,
+    Day,
+    Draft,
+    Estimates,
+    Item,
+    Review,
+    Revision,
+    Tip,
+    TripRequest,
+)
 from .options import brief, options_by_id
 from .settings import Settings
 from .tracing import span
@@ -217,7 +231,8 @@ class ModelBrain:
             AgentChoice,
             "You supervise travel specialists. Choose which are needed: flights finds prices, stays finds "
             "hotels, weather checks "
-            "conditions, activities finds places and advice. Leave one out only if the traveller does not want it.",
+            "conditions, activities finds places and advice. Leave one out only if the traveller does not want it, or "
+            "if it cannot help: stays needs a trip of two days or more, and flights needs a city to leave from.",
             trip.model_dump_json(),
             m,
         )
@@ -335,6 +350,8 @@ class ModelBrain:
             "to the stops, write exactly 'Lunch nearby' or 'Dinner nearby' with an empty option_id, and the app finds "
             "one. For any other gap use a general item with an empty option_id. Mention a hotel only when the plan has "
             "one. "
+            "Always fill in estimates: honest rough guesses in Indian rupees for one person, at the price level of the "
+            "destination and to suit the budget. Write these amounts only there. "
             "Leave time to travel between "
             "places, and respect the traveller's needs and interests. Places have coordinates: put stops that are "
             "close to each other on the same day, and use a restaurant only when it is close to the stop before or "
@@ -430,6 +447,7 @@ class SampleBrain:
             start_date=dates[-1] if dates else "",
             days=int(days[-1]) if days else 0,
             budget_amount=float(money[1].replace(",", "")) if money else 0,
+            currency="USD" if money else CURRENCY,
         )
 
     async def revise(
@@ -448,7 +466,7 @@ class SampleBrain:
         if dates := re.findall(r"\b\d{4}-\d{2}-\d{2}\b", said):
             new.start_date = dates[-1]
         if money := re.search(r"\$\s*(\d[\d,]*)", said):
-            new.budget_amount = float(money[1].replace(",", ""))
+            new.budget_amount, new.currency = float(money[1].replace(",", "")), "USD"
         if re.search(r"\b(no|without)\s+(any\s+)?flights?\b", said, re.I):
             new.wants_flights = False
         again: list[Agent] = ["flights", "stays"] if re.search(r"\bprices?\b", said, re.I) else []
@@ -525,6 +543,7 @@ class SampleBrain:
             hotel_id=(max if better else min)(hotels, key=lambda k: hotel_cost(hotels[k])) if hotels else "",
             days=days,
             tips=[Tip(text="Check opening hours before you go.", source_id=k) for k in list(pages)[:1]],
+            estimates=Estimates(food_per_day=1500, transport_per_day=400, tickets_total=2000),
         )
 
     async def review(

@@ -3,9 +3,11 @@
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from .models import Draft, TripRequest
+from .models import CURRENCY, Draft, TripRequest
 from .options import options_by_id
 
+# Guesses outside these limits, in rupees for one person, are mistakes such as another currency.
+LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "tickets_total": (50, 200_000)}
 NOT_COUNTED = "Food, local transport and tickets are not included."
 Rates = dict[str, dict[str, Any]]
 
@@ -16,19 +18,34 @@ def _round(d: Decimal) -> Decimal:
 
 def currencies_to_convert(trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
     options = [*options_by_id(results, "search_flights").values(), *options_by_id(results, "search_hotels").values()]
-    return sorted({o["currency"] for o in options} - {trip.currency})
+    budget = {trip.currency} if trip.budget_amount else set()
+    return sorted(({o["currency"] for o in options} | budget) - {CURRENCY})
 
 
-def convert(amount: float, currency: str, trip: TripRequest, rates: Rates) -> Decimal | None:
-    """The amount in the trip's currency, or None when there is no exchange rate."""
+def convert(amount: float, currency: str, rates: Rates) -> Decimal | None:
+    """The amount in the currency that is shown, or None when there is no exchange rate."""
     value = Decimal(str(amount))
-    if currency == trip.currency:
+    if currency == CURRENCY:
         return _round(value)
     return _round(value * Decimal(str(rates[currency]["rate"]))) if currency in rates else None
 
 
 def hotel_cost(hotel: dict[str, Any]) -> float:
     return float(Decimal(str(hotel["total"])) + Decimal(str(hotel["pay_at_hotel"])))
+
+
+def estimate(draft: Draft, trip: TripRequest) -> dict[str, Any] | None:
+    """What the writer guesses for the costs that nobody looked up. Code multiplies and adds."""
+    lines = []
+    for field, label, days in (
+        ("food_per_day", "Food", trip.days),
+        ("transport_per_day", "Local transport", trip.days),
+        ("tickets_total", "Entry tickets", 1),
+    ):
+        each, (low, high) = getattr(draft.estimates, field), LIMITS[field]
+        if low <= each <= high:
+            lines.append({"label": label, "amount": round(each * trip.travellers * days, -2)})
+    return {"lines": lines, "total": sum(line["amount"] for line in lines)} if lines else None
 
 
 def work_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> dict[str, Any]:
@@ -48,9 +65,9 @@ def work_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rat
 
     lines, total = [], Decimal(0)
     for kind, label, amount, currency in chosen:
-        value = convert(amount, currency, trip, rates)
+        value = convert(amount, currency, rates)
         if value is None:
-            missing.append(f"{kind} cost, because there is no {currency} to {trip.currency} exchange rate")
+            missing.append(f"{kind} cost, because there is no {currency} to {CURRENCY} exchange rate")
         else:
             total += value
         lines.append(
@@ -58,22 +75,35 @@ def work_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rat
                 "kind": kind,
                 "label": label,
                 "amount": None if value is None else float(value),
-                "original": None if currency == trip.currency else {"amount": amount, "currency": currency},
+                "original": None if currency == CURRENCY else {"amount": amount, "currency": currency},
             }
         )
     out: dict[str, Any] = {
-        "currency": trip.currency,
+        "currency": CURRENCY,
         "lines": lines,
         "total": float(total),
         "missing": missing,
         "not_counted": NOT_COUNTED,
-        "rates": [rates[c] for c in sorted({c for *_, c in chosen}) if c in rates],
+        "rates": [
+            rates[c] for c in sorted({o["currency"] for o in [*flights.values(), *hotels.values()]}) if c in rates
+        ],
         "budget": None,
+        "estimate": estimate(draft, trip),
     }
-    if trip.budget_amount:
-        left = _round(Decimal(str(trip.budget_amount))) - total
+    if trip.budget_amount and trip.currency != CURRENCY:
+        # Kept apart from the rates, because a shared plan shows those and must not tell anything about the budget.
+        given = f"Your budget of {trip.budget_amount:,.10g} {trip.currency}"
+        rate = rates.get(trip.currency)
+        out["budget_note"] = (
+            f"{given} was converted at 1 {trip.currency} = {rate['rate']:.6g} {CURRENCY}."
+            if rate
+            else f"{given} could not be converted to {CURRENCY}, so the costs are not compared with it."
+        )
+    budget = convert(trip.budget_amount, trip.currency, rates)
+    if trip.budget_amount and budget is not None:
+        left = budget - total
         out |= {
-            "budget": trip.budget_amount,
+            "budget": float(budget),
             "left": float(left),
             "left_per_person_per_day": float(_round(max(left, Decimal(0)) / trip.travellers / trip.days)),
         }
@@ -93,11 +123,9 @@ def cheaper_choices(draft: Draft, trip: TripRequest, results: list[dict[str, Any
         priced = {
             k: v
             for k, o in options_by_id(results, tool).items()
-            if (v := convert(price(o), o["currency"], trip, rates)) is not None
+            if (v := convert(price(o), o["currency"], rates)) is not None
         }
         current = getattr(draft, field)
         if current in priced and priced[best := min(priced, key=lambda k: priced[k])] < priced[current]:
-            out.append(
-                f"the plan is over budget by {-costs['left']} {trip.currency}: use {field} {best}, which costs less"
-            )
+            out.append(f"the plan is over budget by {-costs['left']} {CURRENCY}: use {field} {best}, which costs less")
     return out

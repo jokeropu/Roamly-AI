@@ -355,7 +355,7 @@ def build_plan(
                 "checked_at": max(r["checked_at"], sources.get(r["source"], {}).get("checked_at", "")),
             }
     costs = work_out(draft, trip, results, rates)
-    for r in costs["rates"]:
+    for r in rates.values():
         sources[r["source"]] = {"name": r["source"], "url": r["source_url"], "checked_at": r["checked_at"]}
     return {
         "request": trip.model_dump(),
@@ -371,6 +371,6 @@ def build_plan(
         "tips": [{"text": t.text, "page": pages.get(t.source_id)} for t in draft.tips],
         "sources": list(sources.values()),
         "notices": list(dict.fromkeys(notices)),
-        "sample": any(r.get("sample") for r in [*results, *costs["rates"]]),
+        "sample": any(r.get("sample") for r in [*results, *rates.values()]),
         "created_at": dt.datetime.now(dt.UTC).isoformat(),
     }
