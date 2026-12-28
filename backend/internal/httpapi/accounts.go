@@ -208,7 +208,10 @@ func (a *API) logIn(w http.ResponseWriter, r *http.Request) error {
 
 // send emails a new link of the given purpose, within the limits for one address and for the whole day.
 func (a *API) send(r *http.Request, u store.User, purpose string, ttl time.Duration, m mail.Message) error {
-	limits := []limit{{"mail:" + purpose + u.ID, 4, time.Hour}, {"mail-all", mailsPerDay, 24 * time.Hour}}
+	limits := []limit{{"mail:" + purpose + u.ID, 4, time.Hour}}
+	if !a.DevLogin { // a local copy sends nothing
+		limits = append(limits, limit{"mail-all", mailsPerDay, 24 * time.Hour})
+	}
 	if ok, err := a.within(r, limits...); err != nil {
 		return err
 	} else if !ok {

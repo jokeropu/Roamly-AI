@@ -13,16 +13,21 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/jokeropu/roamly-ai/backend/internal/config"
 	"github.com/jokeropu/roamly-ai/backend/internal/db"
+	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
 	"github.com/jokeropu/roamly-ai/backend/internal/travel"
 )
 
 func add[In, T any](s *mcp.Server, name, about string, fn func(context.Context, In) travel.Result[T]) {
 	mcp.AddTool(s, &mcp.Tool{Name: name, Description: about}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, travel.Result[T], error) {
 		start := time.Now()
+		ctx, span := tracing.Span(ctx, name)
 		out := fn(ctx, in)
+		span.SetAttributes(attribute.String("roamly.status", string(out.Status)), attribute.Int("roamly.items", len(out.Items)))
+		span.End()
 		slog.Info("tool", "name", name, "status", out.Status, "items", len(out.Items), "ms", time.Since(start).Milliseconds())
 		return nil, out, nil
 	})
@@ -65,6 +70,11 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	sendTraces, err := tracing.Start(ctx, "tools")
+	if err != nil {
+		return err
+	}
+	defer sendTraces()
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -81,7 +91,7 @@ func run() error {
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	mux.Handle("/mcp", guard(cfg.Token, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})))
+	mux.Handle("/mcp", guard(cfg.Token, tracing.Receive(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))))
 	srv := &http.Server{Addr: cfg.Addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()

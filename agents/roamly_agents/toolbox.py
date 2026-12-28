@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
+from .tracing import span, tool_client
+
 log = logging.getLogger(__name__)
 
 
@@ -20,6 +22,7 @@ class MCPToolbox:
                 "travel": {
                     "transport": "streamable_http",
                     "url": url,
+                    "httpx_client_factory": tool_client,
                     "headers": {"Authorization": f"Bearer {token}"},
                 }
             }
@@ -27,6 +30,12 @@ class MCPToolbox:
 
     async def call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         """Call one tool. A failure becomes an "unavailable" result, so one agent cannot stop the others."""
+        with span(f"call {tool}") as step:
+            result = await self._call(tool, args)
+            step.set_attribute("roamly.status", str(result.get("status", "")))
+            return result
+
+    async def _call(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             async with self._client.session("travel") as session:
                 res = await session.call_tool(tool, args)
