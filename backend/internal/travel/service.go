@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -223,6 +224,9 @@ func (s *Service) Places(ctx context.Context, q PlaceQuery) Result[Place] {
 	}
 	if q.Category != "food" || !slices.Contains(diets, q.Diet) {
 		q.Diet = ""
+	}
+	if q.Category != "food" || math.Abs(q.AroundLat) > 90 || math.Abs(q.AroundLon) > 180 {
+		q.AroundLat, q.AroundLon = 0, 0
 	}
 	return answer(ctx, s, "places", q, 7*24*time.Hour, "Geoapify",
 		func() []Place { return samplePlaces(q) },
