@@ -134,7 +134,8 @@ class AgentChoice(BaseModel):
     weather: bool
     activities: bool
     reason: str = Field(
-        description="One short sentence to the traveller: why these specialists fit this trip, and why any is left out"
+        description="One short sentence to the traveller: why these specialists fit this trip, and why any is left "
+        "out. They only find and compare options, so never say that they book or arrange anything"
     )
 
 
@@ -168,12 +169,20 @@ class Tip(BaseModel):
     source_id: str = Field("", description="ID of the web page that supports it, or empty")
 
 
+class Ticket(BaseModel):
+    option_id: str = Field(description="ID of a place in this plan")
+    price: int = Field(description="Its usual full price in rupees for one adult from abroad, or 0 when entry is free")
+
+
 class Estimates(BaseModel):
     """Rough guesses in rupees for one person. They are shown apart from the prices that were looked up."""
 
     food_per_day: int = Field(0, description="Meals and drinks for one day, for restaurants that suit the trip")
     transport_per_day: int = Field(0, description="Local transport for one day, without the flights")
-    tickets_total: int = Field(0, description="Entry tickets for the places in this plan, for the whole trip")
+    tickets: list[Ticket] = Field(
+        default_factory=list,
+        description="One for each sight and museum in this plan. When one ticket covers two places, the second is 0",
+    )
 
 
 class Draft(BaseModel):
