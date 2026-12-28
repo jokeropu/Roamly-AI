@@ -22,6 +22,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from .brain import Brain, SampleBrain, make_brain, wait_for
 from .graph import build_graph
+from .planning import RAIN_LIKELY
 from .runner import Execute, classify, execute
 from .settings import Settings
 from .toolbox import MCPToolbox, Toolbox
@@ -30,7 +31,6 @@ DAYS_AHEAD = 90
 TRIES = 4
 # Waiting for a free plan's limit per minute can make a run slower than the service allows.
 RUN_SECONDS = 600
-RAIN_LIKELY = 60
 
 
 @dataclass(frozen=True)
