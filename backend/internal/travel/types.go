@@ -120,6 +120,8 @@ type Hotel struct {
 	Rooms       int     `json:"rooms"`
 	Total       float64 `json:"total"`
 	PayAtHotel  float64 `json:"pay_at_hotel"`
+	Lat         float64 `json:"lat,omitempty"`
+	Lon         float64 `json:"lon,omitempty"`
 	FeeCurrency string  `json:"fee_currency,omitempty" jsonschema:"set when the hotel charges pay_at_hotel in another currency, so the amount is converted"`
 	Currency    string  `json:"currency"`
 }

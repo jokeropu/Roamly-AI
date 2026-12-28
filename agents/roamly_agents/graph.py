@@ -22,7 +22,7 @@ from .budget import currencies_to_convert, work_out
 from .guard import clean, screen
 from .models import Draft, TripRequest
 from .options import brief
-from .planning import add_dinners, build_plan, differences, faults, open_meals, question_text, repair, seat
+from .planning import add_dinners, build_plan, closed, differences, faults, open_meals, question_text, repair, seat
 from .toolbox import Toolbox
 
 log = logging.getLogger(__name__)
@@ -282,17 +282,30 @@ def build_graph(
         await search("get_weather", {})
 
     async def activities_work(trip: TripRequest, search: Any, m: Meter) -> None:
-        asked = set()
+        asked: set[Any] = set()
+        found: list[dict[str, Any]] = []
 
         async def noted(tool: str, args: dict[str, Any]) -> dict[str, Any]:
             asked.add(args.get("category"))
-            return await search(tool, args)
+            res = await search(tool, args)
+            if tool == "search_places" and args.get("category") != "food":
+                found.extend(res["items"])
+            return res
 
         await brain.find_activities(trip, noted, m)
         # A plan always needs these. Museums are for rain, because the forecast is not known yet.
         for category in ("sights", "food", "museums", *(["beaches"] if trip.wants_beach else [])):
             if category not in asked:
-                await search("search_places", {"category": category})
+                await noted("search_places", {"category": category})
+        try:
+            names = {p["id"]: {k: p[k] for k in ("id", "name", "about") if p.get(k)} for p in found}
+            days = await brain.closing_days(trip, list(names.values()), m) if names else {}
+        except Exception:  # the plan is still worth making
+            log.exception("closing days could not be looked up")
+            return
+        for p in found:
+            if p["id"] in days:
+                p["closed_on"] = days[p["id"]]
 
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
@@ -351,7 +364,7 @@ def build_graph(
         used = {i.option_id for d in draft.days for i in d.items}
         found = []
         for meal, stop in open_meals(draft, state.get("results", [])):
-            spot = {"around_lat": stop["lat"], "around_lon": stop["lon"], "limit": 12}
+            spot = {"around_lat": stop["lat"], "around_lon": stop["lon"], "limit": 10}
             res = screen(
                 await tools.call("search_places", fixed_args("search_places", trip) | {"category": "food"} | spot)
             )
@@ -359,6 +372,8 @@ def build_graph(
                 break  # the same service answers all of them
             found.append(res)
             seat(meal, res["items"], used, trip.diet)
+        for _, it, weekday in closed(draft, state.get("results", [])):  # the writer could not move these
+            it.note = f"{it.note} Usually closed on {weekday}s, so check before you go.".strip()
         return {"draft": draft.model_dump(), "results": found}
 
     async def finish(state: State) -> State:

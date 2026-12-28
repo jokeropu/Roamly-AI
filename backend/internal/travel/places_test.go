@@ -367,3 +367,18 @@ func TestRestaurantsAroundASpot(t *testing.T) {
 		t.Errorf("got %+v after %v", r.Items, asked)
 	}
 }
+
+func TestChainsComeLastAndPhoneNumbersLeaveAddresses(t *testing.T) {
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("categories"); got != "catering.restaurant" {
+			t.Errorf("asked for %s", got)
+		}
+		io.WriteString(w, `{"features":[
+			{"properties":{"name":"Big Chain","place_id":"a","datasource":{"raw":{"brand":"Big Chain"}}}},
+			{"properties":{"name":"Bistro","place_id":"b","address_line2":"Sokak 902125227496, 34134 Fatih, Turkey"}}]}`)
+	})
+	r := s.Places(context.Background(), PlaceQuery{Place: "Istanbul, Turkey", Category: "food", AroundLat: 41.01, AroundLon: 28.98})
+	if len(r.Items) != 2 || r.Items[0].Address != "Sokak, 34134 Fatih, Turkey" || r.Items[1].Name != "Big Chain" {
+		t.Errorf("got %+v", r.Items)
+	}
+}

@@ -1,7 +1,7 @@
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import add_dinners, open_meals, problems, repair, repeated, seat, too_far
+from roamly_agents.planning import add_dinners, closed, open_meals, problems, repair, repeated, seat, too_far
 
 from .conftest import TODAY, FakeTools
 
@@ -172,3 +172,42 @@ def test_a_missing_dinner_is_added_except_on_the_last_day():
     assert dinners(item("18:00", "19:00", kind="meal"))[0] == ["18:00-19:00"]
     assert dinners(item("20:00", "23:00", kind="flight"))[0] == []
     assert dinners(item("16:00", "18:00"), change="No dinners please") == [[], [], []]
+
+
+async def test_a_closed_place_is_moved_or_marked(harness):
+    asked = []
+
+    class Closed(SampleBrain):
+        async def closing_days(self, trip, places, m):
+            asked.append([p["id"] for p in places])
+            return {"pl_sights0": ["Friday"]}
+
+        async def write(self, trip, results, previous, faults, m):
+            self.told = faults
+            return await super().write(trip, results, previous, faults, m)
+
+    brain = Closed()  # the first day of the trip, 5 March 2027, is a Friday
+    plan = (await harness(brain=brain).run())[-1]["data"]["plan"]
+    assert "pl_sights0" in asked[0] and not any("food" in i for i in asked[0])
+    assert "is a Friday, when 'P0' is usually closed" in brain.told[0]
+    # This writer never listens, so the traveller is told instead.
+    assert plan["days"][0]["items"][0]["note"] == "Usually closed on Fridays, so check before you go."
+
+
+async def test_a_plan_is_made_when_closing_days_are_unknown(harness):
+    class Fails(SampleBrain):
+        async def closing_days(self, *_):
+            raise RuntimeError("busy")
+
+    plan = (await harness(brain=Fails()).run())[-1]["data"]["plan"]
+    assert plan["days"][0]["items"][0]["checked"] and not any("stopped early" in n for n in plan["notices"])
+
+
+def test_the_first_meal_is_near_the_hotel():
+    base = {"status": "ok", "source": "s", "checked_at": ""}
+    hotel = {"id": "h", "name": "Inn", "lat": 41.0, "lon": 28.9}
+    dinner = item("20:00", "21:00", kind="meal")
+    dinner.title = "Dinner nearby"
+    d = Draft(summary="", hotel_id="h", days=days(dinner))
+    assert open_meals(d, [base | {"tool": "search_hotels", "items": [hotel]}])[0][1]["name"] == "Inn"
+    assert open_meals(d, []) == [] and closed(d, []) == []

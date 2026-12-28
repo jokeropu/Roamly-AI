@@ -17,7 +17,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
 from .budget import hotel_cost
-from .models import Agent, AgentChoice, Category, Day, Draft, Item, Review, Revision, Tip, TripRequest
+from .models import Agent, AgentChoice, Category, ClosingDays, Day, Draft, Item, Review, Revision, Tip, TripRequest
 from .options import brief, options_by_id
 from .settings import Settings
 
@@ -93,6 +93,8 @@ class Brain(Protocol):
     async def review(
         self, trip: TripRequest, results: list[dict[str, Any]], draft: Draft, costs: dict[str, Any], m: Meter
     ) -> list[str]: ...
+    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]: ...
+
     async def write(
         self,
         trip: TripRequest,
@@ -292,6 +294,17 @@ class ModelBrain:
             m,
         )
 
+    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]:
+        found = await self._ask(
+            ClosingDays,
+            "You know the opening days of sights. Go through the places one by one: museums, palaces and markets are "
+            "often closed on the same day every week. List each place that is closed to visitors for a whole weekday, "
+            "with its ID and those weekdays. Leave out a place when it is open every day or when you are not sure.",
+            json.dumps({"city": trip.place, "places": places}, ensure_ascii=False),
+            m,
+        )
+        return {p.id: list(p.closed_on) for p in found.places if p.closed_on}
+
     async def write(
         self,
         trip: TripRequest,
@@ -319,8 +332,7 @@ class ModelBrain:
             "Leave time to travel between "
             "places, and respect the traveller's needs and interests. Places have coordinates: put stops that are "
             "close to each other on the same day, and use a restaurant only when it is close to the stop before or "
-            "after it. Many museums, palaces and markets close on one day of the week. Do not plan one on a weekday "
-            "when you know it is closed, and otherwise ask in the note to check its opening days. "
+            "after it. Never plan a place on a weekday in its closed_on list. "
             f"{WEATHER_RULE}When rain is likely (60% or more), use museums and other "
             "indoor places that day and keep outdoor sights for a drier day, as far as the results allow. "
             "Sights and museums come with the best known first, so prefer those. "
@@ -367,9 +379,10 @@ class ModelBrain:
             "writer "
             "can fix: something the traveller asked for is missing or ignored, a need such as diet or access is not "
             "respected, a day is unrealistic, plans clash with the flight times, the same place is repeated, "
-            "stops are far apart without time to travel, something is planned on a weekday when you know it is closed, "
+            "stops are far apart without time to travel, "
             "outdoor sights fill a day when rain is likely although indoor places are listed, or the "
-            "summary says something the options do not support. Dates, sums and IDs are already checked by code. "
+            "summary says something the options do not support. Dates, closing days, sums and IDs are already "
+            "checked by code. "
             "The app adds the flight home and finds restaurants for meals without one, so do not report those. "
             "Do not "
             f"report matters of taste, missing data or the lack of a booking. {WEATHER_RULE}"
@@ -455,6 +468,9 @@ class SampleBrain:
         for category in ("sights", "museums", "food"):
             await search("search_places", {"category": category})
         await search("search_web", {"query": f"travel advice {trip.destination_city}"})
+
+    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]:
+        return {}
 
     async def write(
         self,
