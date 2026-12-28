@@ -156,6 +156,20 @@ class Draft(BaseModel):
     tips: list[Tip] = Field(default_factory=list)
 
 
+Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+class ClosedPlace(BaseModel):
+    id: str
+    closed_on: list[Weekday]
+
+
+class ClosingDays(BaseModel):
+    """Places that are closed on the same day every week."""
+
+    places: list[ClosedPlace] = Field(description="Only places that have such a day. Empty if there are none")
+
+
 class Review(BaseModel):
     """A second look at a draft."""
 
