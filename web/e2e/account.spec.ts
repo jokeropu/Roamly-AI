@@ -52,6 +52,14 @@ test("a trip written on the first page is planned after signing up", async ({ pa
   await expect(page.getByText("1 of 3 plans and changes used")).toBeVisible();
 });
 
+test("the privacy page opens from the first page without an account", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Privacy" }).click();
+  await expect(page.getByRole("heading", { name: "Who else sees it" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Who else sees it" })).toBeVisible();
+});
+
 test("the email is confirmed after logging in, and a forgotten password is replaced", async ({ page }) => {
   await page.goto("/signup");
   const email = await signUp(page);

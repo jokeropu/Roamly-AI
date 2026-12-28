@@ -24,6 +24,7 @@ from .models import Draft, TripRequest
 from .options import brief
 from .planning import add_dinners, build_plan, closed, differences, faults, open_meals, question_text, repair, seat
 from .toolbox import Toolbox
+from .tracing import traced
 
 log = logging.getLogger(__name__)
 
@@ -410,19 +411,24 @@ def build_graph(
         return [Send(a, state) for a in state["agents"]] or "itinerary"
 
     g = StateGraph(State)
-    g.add_node("intake", intake)
-    g.add_node("revise", revise)
-    g.add_node("ask", ask)
-    g.add_node("supervisor", supervisor)
-    g.add_node("flights", specialist("flights", brain.find_flights))
-    g.add_node("stays", specialist("stays", brain.find_stays))
-    g.add_node("weather", specialist("weather", weather_work))
-    g.add_node("activities", specialist("activities", activities_work))
-    g.add_node("itinerary", itinerary)
-    g.add_node("costs", costs)
-    g.add_node("reviewer", reviewer)
-    g.add_node("meals", meals)
-    g.add_node("finish", finish)
+
+    def add(name: str, node: Any) -> None:
+        step: Any = traced(name, node)
+        g.add_node(name, step)
+
+    add("intake", intake)
+    add("revise", revise)
+    add("ask", ask)
+    add("supervisor", supervisor)
+    add("flights", specialist("flights", brain.find_flights))
+    add("stays", specialist("stays", brain.find_stays))
+    add("weather", specialist("weather", weather_work))
+    add("activities", specialist("activities", activities_work))
+    add("itinerary", itinerary)
+    add("costs", costs)
+    add("reviewer", reviewer)
+    add("meals", meals)
+    add("finish", finish)
     g.add_conditional_edges(START, first, ["intake", "revise"])
     g.add_conditional_edges("intake", after_intake, ["ask", "supervisor", END])
     g.add_conditional_edges("ask", first, ["intake", "revise"])

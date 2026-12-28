@@ -24,6 +24,7 @@ import (
 	"github.com/jokeropu/roamly-ai/backend/internal/mail"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
+	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
 )
 
 const (
@@ -85,7 +86,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrAppLimit):
 		status, msg = http.StatusTooManyRequests, "Roamly has reached its limit for all travellers today. Please try again later."
 	default:
-		slog.Error("request failed", "path", logPath(r.URL.Path), "request_id", middleware.GetReqID(r.Context()), "error", err)
+		slog.Error("request failed", "path", logPath(r.URL.Path), "request_id", middleware.GetReqID(r.Context()), "trace_id", tracing.ID(r.Context()), "error", err)
 	}
 	reply(w, status, map[string]string{"error": msg})
 }
@@ -146,6 +147,7 @@ func (a *API) Handler() http.Handler {
 		return nil
 	}))
 	r.Route("/api", func(r chi.Router) {
+		r.Use(tracing.Requests)
 		// Blocks state-changing requests that another website sends from the user's browser.
 		r.Use(http.NewCrossOriginProtection().Handler)
 		r.Get("/auth/options", func(w http.ResponseWriter, _ *http.Request) {

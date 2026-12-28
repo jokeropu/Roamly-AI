@@ -1,0 +1,16 @@
+# Adds Jaeger, which shows how long each step of a trip took, at http://localhost:16686
+#   docker compose -f compose.yaml -f compose.trace.yaml up --build
+
+x-traces: &traces
+  environment:
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+
+services:
+  api: *traces
+  tools: *traces
+  agents: *traces
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:16686:16686"]
+    restart: unless-stopped

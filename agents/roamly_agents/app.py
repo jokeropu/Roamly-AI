@@ -19,6 +19,7 @@ from .graph import build_graph
 from .runner import Execute, execute
 from .settings import Settings
 from .toolbox import MCPToolbox
+from .tracing import span, start
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -27,6 +28,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()  # type: ignore[call-arg]
+    send_traces = start()
     async with AsyncConnectionPool(
         settings.agent_database_url,
         min_size=1,
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tools = MCPToolbox(settings.tools_url, settings.tools_token)
         app.state.graph = build_graph(make_brain(settings), tools, settings.max_model_calls, saver)
         yield
+    send_traces()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -73,7 +76,8 @@ async def forget(run_id: UUID, request: Request) -> None:
 async def run(run_id: UUID, body: Execute, request: Request) -> StreamingResponse:
     async def lines() -> AsyncIterator[str]:
         state = request.app.state
-        async for event in execute(state.graph, str(run_id), body, state.settings.run_timeout_seconds):
-            yield json.dumps(event, ensure_ascii=False) + "\n"
+        with span("agents", request.headers):
+            async for event in execute(state.graph, str(run_id), body, state.settings.run_timeout_seconds):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
 
     return StreamingResponse(lines(), media_type="application/x-ndjson")
