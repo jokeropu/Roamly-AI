@@ -116,6 +116,18 @@ _ANY_MEAL = re.compile(
 )
 
 
+def closed(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[str, Item, str]]:
+    """Visits on a weekday when the place is usually closed, each with that weekday."""
+    places = options_by_id(results, "search_places")
+    out = []
+    for day in draft.days:
+        weekday = f"{dt.date.fromisoformat(day.date):%A}"
+        for it in day.items:
+            if weekday in places.get(it.option_id, {}).get("closed_on", []):
+                out.append((day.date, it, weekday))
+    return out
+
+
 def add_dinners(draft: Draft, trip: TripRequest) -> None:
     """Writers often forget dinner. The last evening is left out, because the traveller flies home that day."""
     if any(re.search(r"\b(dinners?|meals?|restaurants?|food)\b", c, re.I) for c in trip.changes):
@@ -139,8 +151,9 @@ def add_dinners(draft: Draft, trip: TripRequest) -> None:
 
 
 def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, dict[str, Any]]]:
-    """Lunches and dinners without a restaurant, each with the stop before it, or else the one after it."""
+    """Lunches and dinners without a restaurant, each with the stop before it, else the one after it, else the hotel."""
     places = options_by_id(results, "search_places")
+    hotel = options_by_id(results, "search_hotels").get(draft.hotel_id, {})
     out = []
     for day in draft.days:
         stops = [
@@ -149,10 +162,13 @@ def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, 
             if (p := places.get(it.option_id)) and p.get("lat") and p.get("lon") and p["category"] != "food"
         ]
         for i, it in enumerate(day.items):
-            if it.kind != "meal" or it.option_id in places or not _ANY_MEAL.fullmatch(it.title.strip()) or not stops:
+            if it.kind != "meal" or it.option_id in places or not _ANY_MEAL.fullmatch(it.title.strip()):
                 continue
-            earlier = [p for n, p in stops if n < i]
-            out.append((it, earlier[-1] if earlier else stops[0][1]))
+            near = [p for n, p in stops if n < i][-1:] + [p for _, p in stops[:1]]
+            # On the day of arrival there may be no stop yet.
+            near += [hotel] if hotel.get("lat") and hotel.get("lon") else []
+            if near:
+                out.append((it, near[0]))
     return out
 
 
@@ -204,12 +220,14 @@ def repair(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> Dr
 
 def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> tuple[list[str], list[str]]:
     """Mistakes that must be fixed, then advice that may be impossible to follow."""
-    wrong = problems(draft, trip, results)
-    return wrong, [] if wrong else [
-        *repeated(draft, results),
-        *too_far(draft, results),
-        *cheaper_choices(draft, trip, results, rates),
+    if wrong := problems(draft, trip, results):
+        return wrong, []
+    shut = [
+        f"{date} is a {weekday}, when '{it.title}' is usually closed. Move it to another day, or leave it out"
+        for date, it, weekday in closed(draft, results)
     ]
+    stops = [*repeated(draft, results), *too_far(draft, results)]
+    return [], [*shut, *stops, *cheaper_choices(draft, trip, results, rates)]
 
 
 def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:

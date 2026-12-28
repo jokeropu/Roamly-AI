@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -473,14 +474,19 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 	return s.geoapifyNear(ctx, p, q, "")
 }
 
+// longNumber is a phone number that was entered as part of an address.
+var longNumber = regexp.MustCompile(`\s*\b\d{8,}\b`)
+
 func (q PlaceQuery) around() bool { return q.AroundLat != 0 || q.AroundLon != 0 }
 
 func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet string) ([]Place, error) {
 	fetch, credits, radius := 100, 5, 15000 // one credit for every 20 places
+	kinds := category[q.Category]
 	if q.around() {
-		fetch, credits, radius = 20, 1, 1200
+		// A lunch or dinner, so cafes are left out.
+		fetch, credits, radius, kinds = 20, 1, 1200, "catering.restaurant"
 	}
-	v := url.Values{"categories": {category[q.Category]}, "filter": {fmt.Sprintf("circle:%f,%f,%d", p.Lon, p.Lat, radius)},
+	v := url.Values{"categories": {kinds}, "filter": {fmt.Sprintf("circle:%f,%f,%d", p.Lon, p.Lat, radius)},
 		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(fetch)}, "lang": {"en"},
 		"conditions": {"named"}, "apiKey": {s.Keys.Geoapify}}
 	if diet != "" {
@@ -511,6 +517,7 @@ func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet 
 					Raw struct {
 						Wikipedia text `json:"wikipedia"`
 						Wikidata  text `json:"wikidata"`
+						Brand     text `json:"brand"`
 					} `json:"raw"`
 				} `json:"datasource"`
 			} `json:"properties"`
@@ -526,10 +533,12 @@ func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet 
 			continue
 		}
 		seen[plain(name)] = true
-		r := ranked{Place: Place{ID: shortID("pl", x.PlaceID), Name: name, Category: q.Category, Address: string(x.Street), Lat: x.Lat, Lon: x.Lon, Diet: diet}}
+		r := ranked{Place: Place{ID: shortID("pl", x.PlaceID), Name: name, Category: q.Category, Address: longNumber.ReplaceAllString(string(x.Street), ""), Lat: x.Lat, Lon: x.Lon, Diet: diet}}
 		switch {
 		case !latin(name):
-			r.rank = 3 // the traveller may not be able to read it
+			r.rank = 4 // the traveller may not be able to read it
+		case q.Category == "food" && x.Source.Raw.Brand != "":
+			r.rank = 3 // a chain says little about the city
 		case q.Category == "food" || x.Source.Raw.Wikipedia == "" && x.Source.Raw.Wikidata == "":
 			r.rank = 2
 		case x.Source.Raw.Wikipedia == "":
@@ -642,6 +651,8 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 			Address string  `json:"address"`
 			Stars   float64 `json:"stars"`
 			Rating  float64 `json:"rating"`
+			Lat     float64 `json:"latitude"`
+			Lon     float64 `json:"longitude"`
 		} `json:"hotels"`
 	}
 	if err := s.call(ctx, func() error { return s.take(ctx, "Nuitee", s.day(), s.Limits.Nuitee) }, build, &out); err != nil {
@@ -681,6 +692,7 @@ func (s *Service) nuitee(ctx context.Context, q HotelQuery, nights int) (found[H
 			continue
 		}
 		h := Hotel{ID: shortID("ht", d.HotelID, q.CheckIn, offer.Price.Amount), Name: out.Hotels[i].Name, Address: out.Hotels[i].Address,
+			Lat: out.Hotels[i].Lat, Lon: out.Hotels[i].Lon,
 			Stars: out.Hotels[i].Stars, Rating: out.Hotels[i].Rating, Room: offer.Rates[0].Name, Board: offer.Rates[0].Board, Refundable: true,
 			CheckIn: q.CheckIn, CheckOut: q.CheckOut, Nights: nights, Rooms: len(rooms), Total: offer.Price.Amount, Currency: cmp.Or(offer.Price.Currency, "USD")}
 		usable := true
