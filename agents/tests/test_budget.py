@@ -1,5 +1,5 @@
 from roamly_agents.budget import cheaper_choices, currencies_to_convert, estimate, work_out
-from roamly_agents.models import Draft, Estimates, TripRequest
+from roamly_agents.models import Day, Draft, Estimates, Item, Ticket, TripRequest
 
 RESULTS = [
     {
@@ -65,9 +65,21 @@ def test_cheaper_choice_only_when_over_budget_and_one_exists():
 
 
 def test_guesses_are_added_up_apart_from_the_total():
-    guess = Estimates(food_per_day=1510, transport_per_day=300, tickets_total=3)
-    draft = DRAFT.model_copy(update={"estimates": guess})
-    lines = [{"label": "Food", "amount": 9100}, {"label": "Local transport", "amount": 1800}]
-    assert estimate(draft, trip()) == {"lines": lines, "total": 10900}  # tickets for 3 rupees are a mistake
+    prices = {"palace": 1450, "temple": 0, "museum": 700, "not in the plan": 900, "wrong currency": 3}
+    guess = Estimates(
+        food_per_day=1510, transport_per_day=300, tickets=[Ticket(option_id=k, price=v) for k, v in prices.items()]
+    )
+    visits = [
+        Item(start="09:00", end="10:00", title=k, kind="activity", option_id=k)
+        for k in prices
+        if k != "not in the plan"
+    ]
+    draft = DRAFT.model_copy(update={"estimates": guess, "days": [Day(date="2027-02-27", title="", items=visits)]})
+    lines = [
+        {"label": "Food", "amount": 9100},
+        {"label": "Local transport", "amount": 1800},
+        {"label": "Entry tickets", "amount": 4300},
+    ]
+    assert estimate(draft, trip()) == {"lines": lines, "total": 15200}
     assert work_out(draft, trip(), RESULTS, RATES)["total"] == work_out(DRAFT, trip(), RESULTS, RATES)["total"]
     assert estimate(DRAFT, trip()) is None

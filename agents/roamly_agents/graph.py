@@ -22,7 +22,19 @@ from .budget import currencies_to_convert, work_out
 from .guard import clean, screen, unsafe
 from .models import CURRENCY, Draft, TripRequest
 from .options import brief
-from .planning import add_dinners, build_plan, closed, differences, faults, open_meals, question_text, repair, seat
+from .planning import (
+    ROOM_READY,
+    add_dinners,
+    build_plan,
+    closed,
+    differences,
+    early_check_in,
+    faults,
+    open_meals,
+    question_text,
+    repair,
+    seat,
+)
 from .toolbox import Toolbox
 from .tracing import traced
 
@@ -378,6 +390,8 @@ def build_graph(
             seat(meal, res["items"], used, trip.diet)
         for _, it, weekday in closed(draft, state.get("results", [])):  # the writer could not move these
             it.note = f"{it.note} Usually closed on {weekday}s, so check before you go.".strip()
+        for it in early_check_in(draft):
+            it.note = f"Rooms are usually ready from about {ROOM_READY}. Ask the hotel if you can come earlier."
         return {"draft": draft.model_dump(), "results": found}
 
     async def finish(state: State) -> State:

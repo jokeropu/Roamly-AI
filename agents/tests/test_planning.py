@@ -7,12 +7,15 @@ from roamly_agents.planning import (
     add_dinners,
     clashes,
     closed,
+    early_check_in,
+    faults,
     lost_hours,
     open_meals,
     problems,
     repair,
     repeated,
     seat,
+    split_sights,
     too_far,
 )
 
@@ -279,3 +282,52 @@ def test_a_flight_that_lands_earlier_for_the_same_price_is_preferred():
     assert lost_hours(Draft(summary="", days=[], flight_id="morning"), TRIP, results) == []
     asked = TRIP.model_copy(update={"changes": ["Take the evening flight"]})
     assert lost_hours(Draft(summary="", days=[], flight_id="evening"), asked, results) == []
+
+
+def test_neighbouring_sights_are_kept_together():
+    def place(name: str, category: str, lat: float, lon: float) -> dict:
+        return {"id": name, "name": name, "category": category, "lat": lat, "lon": lon}
+
+    rows = [
+        place("palace", "sights", 13.7501, 100.4920),
+        place("temple", "sights", 13.7514, 100.4928),  # on the palace grounds
+        place("museum", "museums", 13.7512, 100.4922),
+        place("lunch", "food", 13.7587, 100.4994),
+        place("far", "sights", 13.7437, 100.4889),
+    ]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def found(*ids: str) -> list[str]:
+        items = [
+            item(f"{9 + n:02}:00", f"{9 + n:02}:45", option_id=k, kind="meal" if k == "lunch" else "activity")
+            for n, k in enumerate(ids)
+        ]
+        return split_sights(Draft(summary="", days=days(*items)), results)
+
+    assert len(found("palace", "lunch", "temple")) == 1 and len(found("palace", "far", "temple")) == 1
+    assert found("palace", "temple", "lunch", "far") == [] and found("palace", "museum", "temple", "lunch") == []
+
+
+def test_a_check_in_before_rooms_are_ready_is_sent_back():
+    def early(start: str, end: str, title: str) -> bool:
+        stop = item(start, end, kind="rest")
+        stop.title = title
+        d = Draft(summary="", days=days(stop))
+        assert bool(early_check_in(d)) == bool(faults(d, TRIP, [], {})[1])
+        return bool(early_check_in(d))
+
+    assert early("06:30", "09:30", "Hotel Check-in and Rest") and early("08:00", "09:00", "Check in at the inn")
+    assert not early("14:00", "15:00", "Hotel check-in") and not early("08:00", "09:00", "Leave your bags at the hotel")
+    assert not early("07:00", "09:00", "Airport check-in")
+
+
+async def test_an_early_check_in_that_stays_gets_a_note(harness):
+    class Early(SampleBrain):
+        async def write(self, *args):
+            draft = await super().write(*args)
+            draft.days[0].items.insert(0, item("06:30", "09:00", kind="rest"))
+            draft.days[0].items[0].title = "Hotel check-in"
+            return draft
+
+    plan = (await harness(brain=Early()).run())[-1]["data"]["plan"]
+    assert plan["days"][0]["items"][0]["note"].startswith("Rooms are usually ready from about 14:00")

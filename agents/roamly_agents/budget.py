@@ -7,7 +7,7 @@ from .models import CURRENCY, Draft, TripRequest
 from .options import options_by_id
 
 # Guesses outside these limits, in rupees for one person, are mistakes such as another currency.
-LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "tickets_total": (50, 200_000)}
+LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "ticket": (10, 25_000)}
 NOT_COUNTED = "Food, local transport and tickets are not included."
 Rates = dict[str, dict[str, Any]]
 
@@ -36,15 +36,20 @@ def hotel_cost(hotel: dict[str, Any]) -> float:
 
 def estimate(draft: Draft, trip: TripRequest) -> dict[str, Any] | None:
     """What the writer guesses for the costs that nobody looked up. Code multiplies and adds."""
-    lines = []
-    for field, label, days in (
-        ("food_per_day", "Food", trip.days),
-        ("transport_per_day", "Local transport", trip.days),
-        ("tickets_total", "Entry tickets", 1),
-    ):
-        each, (low, high) = getattr(draft.estimates, field), LIMITS[field]
-        if low <= each <= high:
-            lines.append({"label": label, "amount": round(each * trip.travellers * days, -2)})
+    guess, visited = draft.estimates, {i.option_id for d in draft.days for i in d.items}
+
+    def sane(amount: int, limit: str) -> int:
+        low, high = LIMITS[limit]
+        return amount if low <= amount <= high else 0
+
+    tickets = {t.option_id: sane(t.price, "ticket") for t in guess.tickets if t.option_id in visited}
+    each = {
+        "Food": sane(guess.food_per_day, "food_per_day") * trip.days,
+        "Local transport": sane(guess.transport_per_day, "transport_per_day") * trip.days,
+        "Entry tickets": sum(tickets.values()),
+    }
+    amounts = {label: round(amount * trip.travellers, -2) for label, amount in each.items()}
+    lines = [{"label": label, "amount": amount} for label, amount in amounts.items() if amount]
     return {"lines": lines, "total": sum(line["amount"] for line in lines)} if lines else None
 
 

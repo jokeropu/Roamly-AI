@@ -29,6 +29,7 @@ from .models import (
     Item,
     Review,
     Revision,
+    Ticket,
     Tip,
     TripRequest,
 )
@@ -351,7 +352,8 @@ class ModelBrain:
             "one. For any other gap use a general item with an empty option_id. Mention a hotel only when the plan has "
             "one. "
             "Always fill in estimates: honest rough guesses in Indian rupees for one person, at the price level of the "
-            "destination and to suit the budget. Write these amounts only there. "
+            "destination and to suit the budget. For tickets, go through the sights and museums one by one and use "
+            "what a visitor from abroad pays, often much more than the local price. Write these amounts only there. "
             "Leave time to travel between "
             "places, and respect the traveller's needs and interests. Places have coordinates: put stops that are "
             "close to each other on the same day, and use a restaurant only when it is close to the stop before or "
@@ -361,6 +363,9 @@ class ModelBrain:
             "Sights and museums come with the best known first, so prefer those. "
             "Say that a restaurant suits a diet only if its result says so. Leave out working "
             "government buildings and other places that visitors cannot enter. "
+            "Sights on the same grounds or on one ticket belong together, one right after the other, with no meal "
+            "between. Hotel rooms are usually ready from about 14:00. When the traveller lands earlier, plan to leave "
+            "the bags at the hotel and start gently, and do not plan a check-in or a rest in the room before then. "
             "Visit each sight only once. When there are too few places for all days, leave free time instead. "
             "Notes are for the traveller: one short, useful sentence about the stop, such as what to see there. Never "
             "copy these instructions into a note, and do not write that a place is indoors. Add up to four practical "
@@ -543,7 +548,11 @@ class SampleBrain:
             hotel_id=(max if better else min)(hotels, key=lambda k: hotel_cost(hotels[k])) if hotels else "",
             days=days,
             tips=[Tip(text="Check opening hours before you go.", source_id=k) for k in list(pages)[:1]],
-            estimates=Estimates(food_per_day=1500, transport_per_day=400, tickets_total=2000),
+            estimates=Estimates(
+                food_per_day=1500,
+                transport_per_day=400,
+                tickets=[Ticket(option_id=p["id"], price=300) for p in see],
+            ),
         )
 
     async def review(
