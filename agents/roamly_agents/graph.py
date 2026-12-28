@@ -300,12 +300,14 @@ def build_graph(
     async def activities_work(trip: TripRequest, search: Any, m: Meter) -> None:
         asked: set[Any] = set()
         found: list[dict[str, Any]] = []
+        lists: list[list[dict[str, Any]]] = []
 
         async def noted(tool: str, args: dict[str, Any]) -> dict[str, Any]:
             asked.add(args.get("category"))
             res = await search(tool, args)
             if tool == "search_places" and args.get("category") != "food":
                 found.extend(res["items"])
+                lists.append(res["items"])
             return res
 
         await brain.find_activities(trip, noted, m)
@@ -319,10 +321,13 @@ def build_graph(
         except Exception:  # the plan is still worth making
             log.exception("opening hours could not be looked up")
             return
+        shut_for_years = {h.id for h in hours if h.no_visitors}
+        for items in lists:
+            items[:] = [p for p in items if p["id"] not in shut_for_years]
         for p in found:
             for h in hours:
                 if h.id == p["id"]:
-                    p |= {k: v for k, v in h.model_dump(exclude={"id"}).items() if v}
+                    p |= {k: v for k, v in h.model_dump(exclude={"id", "no_visitors"}).items() if v}
 
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
