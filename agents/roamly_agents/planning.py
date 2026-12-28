@@ -12,6 +12,9 @@ from .options import options_by_id
 
 # A trip across a city by car or public transport, in km/h, and a distance in km that is easy to walk.
 CITY_SPEED, WALK = 25, 1.5
+# Sights this close together, in km, are often on the same grounds and share a ticket.
+SAME_GROUNDS = 0.2
+ROOM_READY = "14:00"
 
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -110,6 +113,41 @@ def too_far(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
                     )
             before, free = it, 0
     return out
+
+
+def split_sights(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
+    """Neighbouring sights with something else in between, such as two parts of one palace with lunch between them."""
+    places = options_by_id(results, "search_places")
+    out = []
+    for day in draft.days:
+        stops = [i for i in day.items if i.kind not in ("transport", "rest")]
+        sights = [
+            (n, p)
+            for n, i in enumerate(stops)
+            if (p := places.get(i.option_id)) and p["category"] != "food" and p.get("lat") and p.get("lon")
+        ]
+        for k, (n, a) in enumerate(sights):
+            for m, b in sights[k + 1 :]:
+                between = {p["id"] for x, p in sights if n < x < m and kilometres(a, p) <= SAME_GROUNDS}
+                if a["id"] != b["id"] and m - n - 1 > len(between) and kilometres(a, b) <= SAME_GROUNDS:
+                    out.append(
+                        f"{day.date}: '{a['name']}' and '{b['name']}' are next to each other and may share a ticket. "
+                        "Visit one right after the other, with nothing in between"
+                    )
+    return out
+
+
+_CHECK_IN = re.compile(r"^(?!.*\b(?:airport|flight)\b).*\bcheck(?:ing)?[ -]?in\b", re.I)
+
+
+def early_check_in(draft: Draft) -> list[Item]:
+    """Check-ins on the first day before rooms are usually ready."""
+    return [
+        i
+        for d in draft.days[:1]
+        for i in d.items
+        if i.kind not in ("flight", "transport") and i.start < ROOM_READY and _CHECK_IN.search(i.title)
+    ]
 
 
 _ANY_MEAL = re.compile(
@@ -283,8 +321,18 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
         f"{date} is a {weekday}, when '{it.title}' is usually closed. Move it to another day, or leave it out"
         for date, it, weekday in closed(draft, results)
     ]
-    stops = [*repeated(draft, results), *too_far(draft, results)]
-    return [], [*shut, *stops, *(cheaper_choices(draft, trip, results, rates) or lost_hours(draft, trip, results))]
+    early = [
+        f"{draft.days[0].date}: '{i.title}' is at {i.start}, but rooms are usually ready from about {ROOM_READY}. "
+        "Leave the bags at the hotel instead, and check in later"
+        for i in early_check_in(draft)
+    ]
+    stops = [*repeated(draft, results), *split_sights(draft, results), *too_far(draft, results)]
+    return [], [
+        *shut,
+        *early,
+        *stops,
+        *(cheaper_choices(draft, trip, results, rates) or lost_hours(draft, trip, results)),
+    ]
 
 
 def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
