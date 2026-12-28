@@ -1,25 +1,30 @@
 """Trip costs. Only prices that a service returned are counted, and code does all the arithmetic."""
 
+import re
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .models import CURRENCY, Draft, TripRequest
 from .options import options_by_id
 
-# Guesses outside these limits, in rupees for one person, are mistakes such as another currency.
+# Guesses outside these limits, in rupees for one person, are mistakes.
 LIMITS = {"food_per_day": (100, 25_000), "transport_per_day": (20, 25_000), "ticket": (10, 25_000)}
 NOT_COUNTED = "Food, local transport and tickets are not included."
 Rates = dict[str, dict[str, Any]]
+
+
+_CODE = re.compile(r"[A-Z]{3}")
 
 
 def _round(d: Decimal) -> Decimal:
     return d.quantize(Decimal("0.01"), ROUND_HALF_UP)
 
 
-def currencies_to_convert(trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
+def currencies_to_convert(trip: TripRequest, results: list[dict[str, Any]], draft: Draft) -> list[str]:
     options = [*options_by_id(results, "search_flights").values(), *options_by_id(results, "search_hotels").values()]
     budget = {trip.currency} if trip.budget_amount else set()
-    return sorted(({o["currency"] for o in options} | budget) - {CURRENCY})
+    local = {draft.estimates.currency} if _CODE.fullmatch(draft.estimates.currency) else set()
+    return sorted(({o["currency"] for o in options} | budget | local) - {CURRENCY})
 
 
 def convert(amount: float, currency: str, rates: Rates) -> Decimal | None:
@@ -34,13 +39,16 @@ def hotel_cost(hotel: dict[str, Any]) -> float:
     return float(Decimal(str(hotel["total"])) + Decimal(str(hotel["pay_at_hotel"])))
 
 
-def estimate(draft: Draft, trip: TripRequest) -> dict[str, Any] | None:
-    """What the writer guesses for the costs that nobody looked up. Code multiplies and adds."""
+def estimate(draft: Draft, trip: TripRequest, rates: Rates) -> dict[str, Any] | None:
+    """What the writer guesses for the costs that nobody looked up. Code converts, multiplies and adds.
+
+    A model knows prices in local money, and it kept writing those even when it was asked for rupees."""
     guess, visited = draft.estimates, {i.option_id for d in draft.days for i in d.items}
 
-    def sane(amount: int, limit: str) -> int:
+    def sane(amount: int, limit: str) -> float:
         low, high = LIMITS[limit]
-        return amount if low <= amount <= high else 0
+        rupees = float(convert(amount, guess.currency, rates) or 0)
+        return rupees if low <= rupees <= high else 0
 
     tickets = {t.option_id: sane(t.price, "ticket") for t in guess.tickets if t.option_id in visited}
     each = {
@@ -48,9 +56,13 @@ def estimate(draft: Draft, trip: TripRequest) -> dict[str, Any] | None:
         "Local transport": sane(guess.transport_per_day, "transport_per_day") * trip.days,
         "Entry tickets": sum(tickets.values()),
     }
-    amounts = {label: round(amount * trip.travellers, -2) for label, amount in each.items()}
+    amounts = {label: int(round(amount * trip.travellers, -2)) for label, amount in each.items()}
     lines = [{"label": label, "amount": amount} for label, amount in amounts.items() if amount]
-    return {"lines": lines, "total": sum(line["amount"] for line in lines)} if lines else None
+    if not lines:
+        return None
+    rate = rates.get(guess.currency)
+    note = f"Guessed in {guess.currency}, at 1 {guess.currency} = {rate['rate']:.6g} {CURRENCY}." if rate else ""
+    return {"lines": lines, "total": sum(line["amount"] for line in lines), "note": note}
 
 
 def work_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates: Rates) -> dict[str, Any]:
@@ -93,7 +105,7 @@ def work_out(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rat
             rates[c] for c in sorted({o["currency"] for o in [*flights.values(), *hotels.values()]}) if c in rates
         ],
         "budget": None,
-        "estimate": estimate(draft, trip),
+        "estimate": estimate(draft, trip, rates),
     }
     if trip.budget_amount and trip.currency != CURRENCY:
         # Kept apart from the rates, because a shared plan shows those and must not tell anything about the budget.

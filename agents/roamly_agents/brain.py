@@ -22,11 +22,12 @@ from .models import (
     Agent,
     AgentChoice,
     Category,
-    ClosingDays,
     Day,
     Draft,
     Estimates,
     Item,
+    OpeningHours,
+    PlaceHours,
     Review,
     Revision,
     Ticket,
@@ -109,7 +110,7 @@ class Brain(Protocol):
     async def review(
         self, trip: TripRequest, results: list[dict[str, Any]], draft: Draft, costs: dict[str, Any], m: Meter
     ) -> list[str]: ...
-    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]: ...
+    async def opening_hours(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> list[PlaceHours]: ...
 
     async def write(
         self,
@@ -316,16 +317,19 @@ class ModelBrain:
             m,
         )
 
-    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]:
+    async def opening_hours(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> list[PlaceHours]:
         found = await self._ask(
-            ClosingDays,
-            "You know the opening days of sights. Go through the places one by one: museums, palaces and markets are "
-            "often closed on the same day every week. List each place that is closed to visitors for a whole weekday, "
-            "with its ID and those weekdays. Leave out a place when it is open every day or when you are not sure.",
+            OpeningHours,
+            "You know when sights are open. Go through the places one by one. Museums, palaces and markets are often "
+            "closed on the same day every week, and a weekend market is closed on the other days. Palaces, temples "
+            "and museums often stop letting visitors in well before the evening. List each place that is closed to "
+            "visitors for a whole weekday or that has fixed hours, with its ID, those weekdays, the time it opens and "
+            "the time of the last entry. Leave out whatever you are not sure of, and leave out a place that is "
+            "always open.",
             json.dumps({"city": trip.place, "places": places}, ensure_ascii=False),
             m,
         )
-        return {p.id: list(p.closed_on) for p in found.places if p.closed_on}
+        return found.places
 
     async def write(
         self,
@@ -351,13 +355,14 @@ class ModelBrain:
             "to the stops, write exactly 'Lunch nearby' or 'Dinner nearby' with an empty option_id, and the app finds "
             "one. For any other gap use a general item with an empty option_id. Mention a hotel only when the plan has "
             "one. "
-            "Always fill in estimates: honest rough guesses in Indian rupees for one person, at the price level of the "
-            "destination and to suit the budget. For tickets, go through the sights and museums one by one and use "
+            "Always fill in estimates: honest rough guesses for one person in the local money of the destination, with "
+            "its currency code, to suit the budget. For tickets, go through the sights and museums one by one and use "
             "what a visitor from abroad pays, often much more than the local price. Write these amounts only there. "
             "Leave time to travel between "
             "places, and respect the traveller's needs and interests. Places have coordinates: put stops that are "
             "close to each other on the same day, and use a restaurant only when it is close to the stop before or "
-            "after it. Never plan a place on a weekday in its closed_on list. "
+            "after it. Never plan a place on a weekday in its closed_on list, and start each visit between its opens "
+            "and last_entry times when it has them. "
             f"{WEATHER_RULE}When rain is likely (60% or more), use museums and other "
             "indoor places that day and keep outdoor sights for a drier day, as far as the results allow. "
             "Sights and museums come with the best known first, so prefer those. "
@@ -366,6 +371,7 @@ class ModelBrain:
             "Sights on the same grounds or on one ticket belong together, one right after the other, with no meal "
             "between. Hotel rooms are usually ready from about 14:00. When the traveller lands earlier, plan to leave "
             "the bags at the hotel and start gently, and do not plan a check-in or a rest in the room before then. "
+            "Do not wait for the room either: after breakfast, see sights that same morning and check in later. "
             "Visit each sight only once. When there are too few places for all days, leave free time instead. "
             "Notes are for the traveller: one short, useful sentence about the stop, such as what to see there. Never "
             "copy these instructions into a note, and do not write that a place is indoors. Add up to four practical "
@@ -502,8 +508,8 @@ class SampleBrain:
             await search("search_places", {"category": category})
         await search("search_web", {"query": f"travel advice {trip.destination_city}"})
 
-    async def closing_days(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> dict[str, list[str]]:
-        return {}
+    async def opening_hours(self, trip: TripRequest, places: list[dict[str, Any]], m: Meter) -> list[PlaceHours]:
+        return []
 
     async def write(
         self,
@@ -549,6 +555,7 @@ class SampleBrain:
             days=days,
             tips=[Tip(text="Check opening hours before you go.", source_id=k) for k in list(pages)[:1]],
             estimates=Estimates(
+                currency=CURRENCY,
                 food_per_day=1500,
                 transport_per_day=400,
                 tickets=[Ticket(option_id=p["id"], price=300) for p in see],

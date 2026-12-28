@@ -18,7 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 
 from .brain import AgentError, Brain, Meter
-from .budget import currencies_to_convert, work_out
+from .budget import Rates, currencies_to_convert, work_out
 from .guard import clean, screen, unsafe
 from .models import CURRENCY, Draft, TripRequest
 from .options import brief
@@ -26,7 +26,6 @@ from .planning import (
     ROOM_READY,
     add_dinners,
     build_plan,
-    closed,
     differences,
     early_check_in,
     faults,
@@ -34,6 +33,7 @@ from .planning import (
     question_text,
     repair,
     seat,
+    shut,
 )
 from .toolbox import Toolbox
 from .tracing import traced
@@ -315,13 +315,14 @@ def build_graph(
                 await noted("search_places", {"category": category})
         try:
             names = {p["id"]: {k: p[k] for k in ("id", "name", "about") if p.get(k)} for p in found}
-            days = await brain.closing_days(trip, list(names.values()), m) if names else {}
+            hours = await brain.opening_hours(trip, list(names.values()), m) if names else []
         except Exception:  # the plan is still worth making
-            log.exception("closing days could not be looked up")
+            log.exception("opening hours could not be looked up")
             return
         for p in found:
-            if p["id"] in days:
-                p["closed_on"] = days[p["id"]]
+            for h in hours:
+                if h.id == p["id"]:
+                    p |= {k: v for k, v in h.model_dump(exclude={"id"}).items() if v}
 
     async def itinerary(state: State) -> State:
         emit("agent.started", "itinerary")
@@ -333,9 +334,11 @@ def build_graph(
         emit("agent.finished", "itinerary", summary=summary)
         return {"draft": draft.model_dump(), "rewrites": rewrites, "faults": [], "usage": m.usage()}
 
-    async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        rates = {}
-        for currency in currencies_to_convert(trip, results):
+    async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]], draft: Draft, known: Rates) -> Rates:
+        rates = dict(known)
+        for currency in currencies_to_convert(trip, results, draft):
+            if currency in rates:
+                continue
             res = await tools.call("get_exchange_rate", {"from": currency, "to": CURRENCY})
             for item in res["items"][:1]:
                 extra = {k: res.get(k, "") for k in ("source", "source_url", "checked_at", "sample")}
@@ -346,7 +349,7 @@ def build_graph(
         """Code checks the draft and works out its cost before a model reviews it."""
         emit("agent.started", "costs")
         trip, results, draft = TripRequest(**state["trip"]), state.get("results", []), Draft(**state["draft"])
-        rates = state["rates"] if "rates" in state else await exchange_rates(trip, results)
+        rates = await exchange_rates(trip, results, draft, state.get("rates", {}))
         wrong, advice = faults(draft, trip, results, rates)
         may_rewrite = state.get("rewrites", 0) < MAX_REWRITES
         if wrong and not may_rewrite:
@@ -388,8 +391,8 @@ def build_graph(
                 break  # the same service answers all of them
             found.append(res)
             seat(meal, res["items"], used, trip.diet)
-        for _, it, weekday in closed(draft, state.get("results", [])):  # the writer could not move these
-            it.note = f"{it.note} Usually closed on {weekday}s, so check before you go.".strip()
+        for _, it, why in shut(draft, state.get("results", [])):  # the writer could not move these
+            it.note = f"{it.note} Usually {why}, so check before you go.".strip()
         for it in early_check_in(draft):
             it.note = f"Rooms are usually ready from about {ROOM_READY}. Ask the hotel if you can come earlier."
         return {"draft": draft.model_dump(), "results": found}
