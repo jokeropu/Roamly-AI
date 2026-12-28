@@ -151,7 +151,7 @@ func TestPlacesAndWeb(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer tav-secret" {
 				t.Error("missing key")
 			}
-			w.Write([]byte(`{"results":[{"title":"A","url":"https://a.example/x","content":"c"},{"title":"B","url":"javascript:alert(1)","content":"c"}]}`))
+			w.Write([]byte(`{"results":[{"title":"A","url":"https://a.example/x","content":"c"},{"title":"B","url":"javascript:alert(1)","content":"c"},{"title":"https://b.example/y","url":"https://b.example/y","content":"c"}]}`))
 		}
 	})
 	if r := s.Places(context.Background(), PlaceQuery{Place: "Tokyo, Japan", Category: "sights"}); len(r.Items) != 1 || r.Items[0].Name != "Senso-ji" {
@@ -160,7 +160,7 @@ func TestPlacesAndWeb(t *testing.T) {
 	if r := s.Places(context.Background(), PlaceQuery{Place: "Tokyo", Category: "bars"}); r.Status != "unavailable" {
 		t.Errorf("unknown category accepted: %+v", r)
 	}
-	if r := s.Web(context.Background(), WebQuery{"tokyo tips"}); len(r.Items) != 1 || r.Items[0].Title != "A" {
+	if r := s.Web(context.Background(), WebQuery{"tokyo tips"}); len(r.Items) != 2 || r.Items[0].Title != "A" || r.Items[1].Title != "b.example" {
 		t.Errorf("web: %+v", r)
 	}
 }

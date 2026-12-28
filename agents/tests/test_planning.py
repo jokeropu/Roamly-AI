@@ -1,7 +1,9 @@
+import pytest
+
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import add_dinners, closed, open_meals, problems, repair, repeated, seat, too_far
+from roamly_agents.planning import add_dinners, clashes, closed, open_meals, problems, repair, repeated, seat, too_far
 
 from .conftest import TODAY, FakeTools
 
@@ -211,3 +213,38 @@ def test_the_first_meal_is_near_the_hotel():
     d = Draft(summary="", hotel_id="h", days=days(dinner))
     assert open_meals(d, [base | {"tool": "search_hotels", "items": [hotel]}])[0][1]["name"] == "Inn"
     assert open_meals(d, []) == [] and closed(d, []) == []
+
+
+@pytest.mark.parametrize(
+    ("needs", "interests", "diet"),
+    [
+        ([], ["gardens", "vegetarian food"], "vegetarian"),
+        (["Diet: pure veg"], [], "vegetarian"),
+        ([], ["non-veg street food"], ""),
+        (["not vegetarian"], ["history"], ""),
+        (["vegetarian"], ["vegan cafes"], "vegan"),
+        ([], ["halal food"], "halal"),
+        ([], ["Jain temples"], ""),
+        (["Jain food"], [], "vegetarian"),
+    ],
+)
+def test_a_diet_counts_wherever_the_model_files_it(needs, interests, diet):
+    assert TRIP.model_copy(update={"needs": needs, "interests": interests}).diet == diet
+
+
+def test_a_vegetarian_is_not_sent_to_a_seafood_restaurant():
+    fish = {"id": "f", "name": "TungLok Seafood", "category": "food"}
+    meal = item("12:30", "14:00", kind="meal")
+    meal.title = "Lunch nearby"
+    seat(meal, [fish], set(), "vegetarian")
+    assert meal.title == "Lunch nearby" and meal.note == "Look for a place with vegetarian dishes."
+    seat(meal, [fish], set(), "")
+    assert meal.title == "Lunch at TungLok Seafood"
+    assert not clashes(fish | {"diet": "vegetarian"}, "vegetarian")
+
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": [fish]}]
+    trip = TRIP.model_copy(update={"interests": ["vegetarian food"]})
+    d = Draft(summary="", days=days(meal))
+    assert any("does not suit a vegetarian" in p for p in problems(d, trip, results))
+    fixed = repair(d, trip, results).days[0].items[0]
+    assert (fixed.title, fixed.option_id) == ("Lunch nearby", "")

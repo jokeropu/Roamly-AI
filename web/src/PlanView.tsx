@@ -155,6 +155,14 @@ function CostTable({ c }: { c: Costs }) {
   );
 }
 
+/** Says which part is not real, because a plan can mix real flights with a hotel from a test account. */
+function sampleNote(plan: Plan) {
+  const made = plan.sources.filter((s) => /^Sample data|\(test data\)$/.test(s.name));
+  return made.length === 1 && made[0]?.name.startsWith("Nuitee")
+    ? "The hotels and their prices are test data, and so is that part of the total. Do not book a hotel from this plan."
+    : "This plan uses sample data. Do not book from it.";
+}
+
 export function PlanView({ plan }: { plan: Plan }) {
   const hasMap = plan.days.some((d) => d.items.some((i) => i.place?.lat || i.place?.lon));
   const hasCosts = !!plan.costs && plan.costs.lines.length > 0;
@@ -170,7 +178,7 @@ export function PlanView({ plan }: { plan: Plan }) {
     <article className="plan">
       <nav className="parts no-print" aria-label="Parts of the plan">{parts.map(([id, name]) => <a key={id} href={`#${id}`}>{name}</a>)}</nav>
       {plan.sample && (
-        <p className="banner" role="note">This plan uses sample data. Do not book from it.</p>
+        <p className="banner" role="note">{sampleNote(plan)}</p>
       )}
       <p className="lead">{plan.summary}</p>
       {plan.differences && (

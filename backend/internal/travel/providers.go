@@ -451,7 +451,7 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 		list, err := s.geoapifyNear(ctx, p, q, q.Diet)
 		enough := min(q.Limit, 6)
 		if q.around() {
-			enough = 1
+			enough = 3 // so that lunch and dinner by the same stop can differ
 		}
 		if len(list) >= enough {
 			return list, nil
@@ -485,6 +485,9 @@ func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet 
 	if q.around() {
 		// A lunch or dinner, so cafes are left out.
 		fetch, credits, radius, kinds = 20, 1, 1200, "catering.restaurant"
+		if diet != "" {
+			radius = 2000 // few places are marked with a diet
+		}
 	}
 	v := url.Values{"categories": {kinds}, "filter": {fmt.Sprintf("circle:%f,%f,%d", p.Lon, p.Lat, radius)},
 		"bias": {fmt.Sprintf("proximity:%f,%f", p.Lon, p.Lat)}, "limit": {strconv.Itoa(fetch)}, "lang": {"en"},
@@ -578,6 +581,9 @@ func (s *Service) tavily(ctx context.Context, q WebQuery) (found[WebPage], error
 		u, err := url.Parse(r.URL)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 			continue // the link is shown to the traveller, so only web addresses pass
+		}
+		if strings.HasPrefix(r.Title, "http") {
+			r.Title = u.Hostname() // some pages have only their address as a title
 		}
 		text := []rune(r.Content)
 		list = append(list, WebPage{ID: shortID("wb", r.URL), Title: r.Title, URL: r.URL, Excerpt: string(text[:min(len(text), 700)])})
