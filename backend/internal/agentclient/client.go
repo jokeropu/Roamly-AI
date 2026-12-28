@@ -49,6 +49,24 @@ type Event struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// Forget deletes everything saved for a run. Repeating it is harmless.
+func (c *Client) Forget(ctx context.Context, runID string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.URL+"/internal/runs/"+runID, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("agent service answered %d", res.StatusCode)
+	}
+	return nil
+}
+
 // Execute starts or continues a run and passes each streamed event to handle.
 func (c *Client) Execute(ctx context.Context, runID string, in Request, handle func(Event) error) error {
 	body, err := json.Marshal(in)

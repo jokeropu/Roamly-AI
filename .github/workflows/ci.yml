@@ -67,6 +67,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: scripts/setup.sh
+      - run: docker compose -f compose.yaml -f compose.prod.yaml config --quiet
+        env: { DOMAIN: localhost }
       - run: docker compose up --build --detach --wait --wait-timeout 180
       - run: npm ci && npx playwright install --with-deps chromium
         working-directory: web
