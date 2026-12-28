@@ -24,7 +24,10 @@ class TripRequest(BaseModel):
     wants_hotel: bool = Field(True, description="False only if the traveller already has somewhere to stay")
     start_date: str = Field("", description="YYYY-MM-DD, only if the traveller gave a date that fixes it")
     days: int = Field(0, description="Trip length in days, or 0 if not given")
-    travellers: int = Field(1, description="Number of people")
+    travellers: int = Field(
+        1,
+        description="Everyone who travels, including the writer. A couple or honeymoon is 2 even without a number",
+    )
     budget_amount: float = Field(0, description="Total budget, or 0 if not given")
     currency: str = Field("USD", description="Three-letter code of the budget, or USD")
     interests: list[str] = Field(default_factory=list)

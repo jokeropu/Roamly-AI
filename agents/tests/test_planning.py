@@ -1,6 +1,6 @@
 from roamly_agents.brain import SampleBrain
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import problems, repair
+from roamly_agents.planning import problems, repair, repeated
 
 from .conftest import TODAY
 
@@ -55,3 +55,21 @@ async def test_museums_are_always_looked_up(harness):
     h = harness(brain=OnlyFood())
     await h.run()
     assert [a["category"] for t, a in h.tools.calls if t == "search_places"] == ["food", "museums"]
+
+
+def test_a_sight_visited_twice_is_sent_back_but_a_meal_is_not():
+    rows = [{"id": "a", "name": "Tower", "category": "sights"}, {"id": "b", "name": "Cafe", "category": "food"}]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+    twice = [item("09:00", "10:00", option_id=k) for k in ("a", "b")] + [
+        item("11:00", "12:00", option_id=k) for k in ("a", "b")
+    ]
+    found = repeated(Draft(summary="", days=days(*twice)), results)
+    assert len(found) == 1 and "Tower" in found[0] and "Cafe" not in found[0]
+    assert repeated(Draft(summary="", days=days(*twice[:2])), results) == []
+
+
+async def test_a_long_sample_trip_repeats_no_sights(harness):
+    events = await harness().run("14 days in Tokyo from Dhaka starting 2027-03-05")
+    day_items = [i for d in events[-1]["data"]["plan"]["days"] for i in d["items"]]
+    visits = [i["option_id"] for i in day_items if i["kind"] == "activity"]
+    assert len(visits) == len(set(visits)) == 6
