@@ -40,17 +40,18 @@ type Service struct {
 }
 
 // BaseURLs can be replaced in tests.
-type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, Tavily, Nuitee, Frankfurter string }
+type BaseURLs struct{ SerpAPI, Geocode, Forecast, Archive, Geoapify, GeoapifySearch, Tavily, Nuitee, Frankfurter string }
 
 var DefaultURLs = BaseURLs{
-	SerpAPI:     "https://serpapi.com/search.json",
-	Geocode:     "https://geocoding-api.open-meteo.com/v1/search",
-	Forecast:    "https://api.open-meteo.com/v1/forecast",
-	Archive:     "https://archive-api.open-meteo.com/v1/archive",
-	Geoapify:    "https://api.geoapify.com/v2/places",
-	Tavily:      "https://api.tavily.com/search",
-	Nuitee:      "https://api.liteapi.travel/v3.0/hotels/rates",
-	Frankfurter: "https://api.frankfurter.dev/v2/rate",
+	SerpAPI:        "https://serpapi.com/search.json",
+	Geocode:        "https://geocoding-api.open-meteo.com/v1/search",
+	Forecast:       "https://api.open-meteo.com/v1/forecast",
+	Archive:        "https://archive-api.open-meteo.com/v1/archive",
+	Geoapify:       "https://api.geoapify.com/v2/places",
+	GeoapifySearch: "https://api.geoapify.com/v1/geocode/search",
+	Tavily:         "https://api.tavily.com/search",
+	Nuitee:         "https://api.liteapi.travel/v3.0/hotels/rates",
+	Frankfurter:    "https://api.frankfurter.dev/v2/rate",
 }
 
 // unavailable is a failure that is safe to show to the traveller.

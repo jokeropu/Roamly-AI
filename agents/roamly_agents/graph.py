@@ -248,8 +248,10 @@ def build_graph(
                 failed = True
             found = sum(len(r["items"]) for r in results)
             notices = []
-            if not found:
-                reasons = [r["reason"] for r in results if r.get("reason")]
+            # Web advice alone does not give the traveller anywhere to go, so it does not hide missing places.
+            main = [r for r in results if r["tool"] == TOOLS[name][0]]
+            if not any(r["items"] for r in main):
+                reasons = [r["reason"] for r in main if r.get("reason")]
                 why = reasons[0] if reasons else "the search did not finish"
                 notices = [f"{topic(name)}: unavailable, because {why}."]
             elif failed:
