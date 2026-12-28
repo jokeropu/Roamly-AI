@@ -59,6 +59,7 @@ func samplePlaces(q PlaceQuery) []Place {
 		"museums":       {"National Museum", "Museum of Modern Art", "Craft Museum", "Maritime Museum"},
 		"food":          {"Morning Market Kitchen", "Riverside Restaurant", "Corner Noodle House", "Garden Cafe", "Night Food Street"},
 		"nature":        {"Botanical Garden", "Lakeside Park", "Hill Trail", "Bamboo Grove"},
+		"beaches":       {"North Beach", "Sunset Bay"},
 		"shopping":      {"Covered Market", "Craft Arcade", "Station Mall"},
 		"entertainment": {"City Theatre", "Observation Deck", "Music Hall"},
 	}[q.Category]

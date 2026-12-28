@@ -75,7 +75,7 @@ type WeatherDay struct {
 type PlaceQuery struct {
 	Near
 	Place    string `json:"place" jsonschema:"city and country to search in"`
-	Category string `json:"category" jsonschema:"one of sights, museums, food, nature, shopping, entertainment"`
+	Category string `json:"category" jsonschema:"one of sights, museums, beaches, food, nature, shopping, entertainment"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"1 to 40"`
 	Diet     string `json:"diet,omitempty" jsonschema:"for food only: vegetarian, vegan, halal or kosher"`
 }

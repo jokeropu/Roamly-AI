@@ -296,3 +296,59 @@ func TestHotelFeesInAnotherCurrencyAreConverted(t *testing.T) {
 		t.Errorf("a price with an unknown part was shown: %+v", r)
 	}
 }
+
+func TestOddPlaceEntriesDoNotLoseTheOthers(t *testing.T) {
+	answer := `{"features":[
+		{"properties":{"name":360,"place_id":"a","lat":41,"lon":28.9,"address_line2":12,"datasource":{"raw":{"wikidata":7}}}},
+		{"properties":{"name":"Corner Cafe","place_id":"b","lat":41,"lon":28.9,"name_international":{"en":1924}}},
+		{"properties":{"name":"Broken","place_id":"c","lat":"north"}},
+		{"properties":{"name":"Garden","place_id":"d","lat":41,"lon":28.9}}]}`
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/geo" {
+			io.WriteString(w, answer)
+			return
+		}
+		io.WriteString(w, `{"results":[{"name":"Istanbul","latitude":41,"longitude":28.9,"country":"Turkey","country_code":"TR"}]}`)
+	})
+	q := PlaceQuery{Place: "Istanbul, Turkey", Category: "food", Limit: 5}
+	var names []string
+	for _, p := range s.Places(context.Background(), q).Items {
+		names = append(names, p.Name)
+	}
+	if got := strings.Join(names, ", "); got != "360, 1924, Garden" {
+		t.Errorf("places: %s", got)
+	}
+	answer = `<html>`
+	q.Limit = 6
+	if r := s.Places(context.Background(), q); !strings.Contains(r.Reason, "could not read") {
+		t.Errorf("reason: %q", r.Reason)
+	}
+}
+
+func TestRestaurantsAreFoundWhenTheDietSearchFails(t *testing.T) {
+	s := service(t, true, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/geo":
+			io.WriteString(w, `{"results":[{"name":"Istanbul","latitude":41,"longitude":28.9,"country":"Turkey","country_code":"TR"}]}`)
+		case strings.Contains(r.URL.Query().Get("conditions"), "vegan"):
+			w.WriteHeader(400)
+		default:
+			io.WriteString(w, `{"features":[{"properties":{"name":"Cafe","place_id":"a"}}]}`)
+		}
+	})
+	r := s.Places(context.Background(), PlaceQuery{Place: "Istanbul, Turkey", Category: "food", Diet: "vegan", Limit: 5})
+	if len(r.Items) != 1 || r.Items[0].Diet != "" {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestBeachesAndRegionNames(t *testing.T) {
+	b := &landmark{Languages: 3, Kinds: map[string]bool{beach: true}}
+	c := &landmark{Languages: 9, Kinds: map[string]bool{worship: true}}
+	if !b.fits("beaches") || !b.fits("sights") || c.fits("beaches") {
+		t.Error("beaches are chosen wrongly")
+	}
+	if name, region, ok := cutLast("Church, Chapel, Goa", ", "); name != "Church, Chapel" || region != "Goa" || !ok {
+		t.Errorf("got %q and %q", name, region)
+	}
+}
