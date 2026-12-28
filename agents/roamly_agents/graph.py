@@ -43,7 +43,7 @@ LABELS = {
     "reviewer": "Reviewing the plan",
 }
 # Missing museums are not mentioned, because small towns have none and code asks for them on every trip.
-CATEGORY_NAMES = {"sights": "sights", "food": "restaurants"}
+CATEGORY_NAMES = {"sights": "sights", "food": "restaurants", "beaches": "beaches"}
 TOOLS = {
     "flights": ("search_flights",),
     "stays": ("search_hotels",),
@@ -290,7 +290,7 @@ def build_graph(
 
         await brain.find_activities(trip, noted, m)
         # A plan always needs these. Museums are for rain, because the forecast is not known yet.
-        for category in ("sights", "food", "museums"):
+        for category in ("sights", "food", "museums", *(["beaches"] if trip.wants_beach else [])):
             if category not in asked:
                 await search("search_places", {"category": category})
 

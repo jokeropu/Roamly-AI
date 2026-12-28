@@ -1,7 +1,7 @@
 from roamly_agents.brain import SampleBrain
 from roamly_agents.graph import fixed_args
 from roamly_agents.models import Day, Draft, Item, TripRequest
-from roamly_agents.planning import problems, repair, repeated
+from roamly_agents.planning import problems, repair, repeated, too_far
 
 from .conftest import TODAY
 
@@ -86,3 +86,35 @@ def test_place_searches_get_a_rough_position_a_diet_and_enough_places():
     assert fixed_args("search_hotels", trip).items() >= near.items()
     odd = TRIP.model_copy(update={"destination_lat": 412.0})
     assert fixed_args("search_places", odd) == {"place": "Rome", "limit": 12}
+
+
+async def test_beaches_are_looked_up_when_asked_for(harness):
+    class Beach(SampleBrain):
+        async def understand(self, *args):
+            trip = await super().understand(*args)
+            return trip.model_copy(update={"interests": ["Beaches"]})
+
+    h = harness(brain=Beach())
+    await h.run()
+    assert "beaches" in [a["category"] for t, a in h.tools.calls if t == "search_places"]
+
+
+def test_far_stops_need_time_between_them():
+    rows = [
+        {"id": "old", "name": "Se Cathedral", "category": "sights", "lat": 15.504, "lon": 73.912},
+        {"id": "town", "name": "Cafe", "category": "food", "lat": 15.499, "lon": 73.828},
+        {"id": "sample", "name": "No position", "category": "food"},
+    ]
+    results = [{"tool": "search_places", "status": "ok", "source": "s", "checked_at": "", "items": rows}]
+
+    def found(*items: Item) -> list[str]:
+        return too_far(Draft(summary="", days=days(*items)), results)
+
+    first = item("11:45", "13:00", option_id="old")
+    assert "about 9 km" in found(first, item("13:00", "14:00", option_id="town"))[0]
+    assert found(first, item("13:30", "14:00", option_id="town")) == []
+    # A ride is time to travel, but a meal is not.
+    ride, meal = item("13:00", "13:40", kind="transport"), item("13:00", "13:40", kind="meal")
+    last = item("13:40", "14:30", option_id="town")
+    assert found(first, ride, last) == [] and len(found(first, meal, last)) == 1
+    assert found(first, item("13:00", "14:00", option_id="sample")) == []

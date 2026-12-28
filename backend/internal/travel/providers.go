@@ -101,7 +101,31 @@ func (s *Service) once(ctx context.Context, build func() (*http.Request, error),
 	if err != nil {
 		return true, err
 	}
-	return false, json.Unmarshal(b, out)
+	if err := json.Unmarshal(b, out); err != nil {
+		return false, fmt.Errorf("%w: %w", errUnreadable, err)
+	}
+	return false, nil
+}
+
+var errUnreadable = errors.New("the answer could not be read")
+
+// text reads a value that is meant to be text. Map data can hold a restaurant called 360 as a number.
+type text string
+
+func (t *text) UnmarshalJSON(b []byte) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	switch v := v.(type) {
+	case string:
+		*t = text(v)
+	case float64, bool:
+		*t = text(b)
+	default:
+		*t = "" // missing, or something that is not a name
+	}
+	return nil
 }
 
 func get(base string, q url.Values) func() (*http.Request, error) {
@@ -424,8 +448,11 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 	}
 	if q.Category == "food" && q.Diet != "" {
 		list, err := s.geoapifyNear(ctx, p, q, q.Diet)
-		if err != nil || len(list) >= min(q.Limit, 6) {
-			return list, err
+		if len(list) >= min(q.Limit, 6) {
+			return list, nil
+		}
+		if err != nil {
+			slog.Warn("search by diet failed", "error", err)
 		}
 		// Few places are marked with a diet, so ordinary ones fill the gap without the mark.
 		more, err := s.geoapifyNear(ctx, p, q, "")
@@ -434,7 +461,10 @@ func (s *Service) geoapify(ctx context.Context, p point, q PlaceQuery) ([]Place,
 				list = append(list, m)
 			}
 		}
-		return list, err
+		if len(list) > 0 {
+			return list, nil
+		}
+		return nil, err
 	}
 	return s.geoapifyNear(ctx, p, q, "")
 }
@@ -448,22 +478,7 @@ func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet 
 		v.Set("conditions", "named,"+diet)
 	}
 	var out struct {
-		Features []struct {
-			Properties struct {
-				Name          string            `json:"name"`
-				International map[string]string `json:"name_international"`
-				Street        string            `json:"address_line2"`
-				Lat           float64           `json:"lat"`
-				Lon           float64           `json:"lon"`
-				PlaceID       string            `json:"place_id"`
-				Source        struct {
-					Raw struct {
-						Wikipedia string `json:"wikipedia"`
-						Wikidata  string `json:"wikidata"`
-					} `json:"raw"`
-				} `json:"datasource"`
-			} `json:"properties"`
-		} `json:"features"`
+		Features []json.RawMessage `json:"features"`
 	}
 	if err := s.call(ctx, s.geoapifySpend(ctx, credits), get(s.Base.Geoapify, v), &out); err != nil {
 		return nil, err
@@ -474,14 +489,35 @@ func (s *Service) geoapifyNear(ctx context.Context, p point, q PlaceQuery, diet 
 	}
 	var list []ranked
 	seen := map[string]bool{}
-	for _, f := range out.Features {
+	for _, raw := range out.Features {
+		var f struct {
+			Properties struct {
+				Name          text            `json:"name"`
+				International map[string]text `json:"name_international"`
+				Street        text            `json:"address_line2"`
+				Lat           float64         `json:"lat"`
+				Lon           float64         `json:"lon"`
+				PlaceID       string          `json:"place_id"`
+				Source        struct {
+					Raw struct {
+						Wikipedia text `json:"wikipedia"`
+						Wikidata  text `json:"wikidata"`
+					} `json:"raw"`
+				} `json:"datasource"`
+			} `json:"properties"`
+		}
+		// One odd entry must not lose the others.
+		if err := json.Unmarshal(raw, &f); err != nil {
+			slog.Warn("a place was skipped", "error", err)
+			continue
+		}
 		x := f.Properties
-		name := cmp.Or(x.International["en"], x.Name)
+		name := string(cmp.Or(x.International["en"], x.Name))
 		if name == "" || seen[plain(name)] {
 			continue
 		}
 		seen[plain(name)] = true
-		r := ranked{Place: Place{ID: shortID("pl", x.PlaceID), Name: name, Category: q.Category, Address: x.Street, Lat: x.Lat, Lon: x.Lon, Diet: diet}}
+		r := ranked{Place: Place{ID: shortID("pl", x.PlaceID), Name: name, Category: q.Category, Address: string(x.Street), Lat: x.Lat, Lon: x.Lon, Diet: diet}}
 		switch {
 		case !latin(name):
 			r.rank = 3 // the traveller may not be able to read it

@@ -9,7 +9,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 MAX_DAYS = 14
 Agent = Literal["flights", "stays", "weather", "activities"]
-Category = Literal["sights", "museums", "food", "nature", "shopping", "entertainment"]
+Category = Literal["sights", "museums", "beaches", "food", "nature", "shopping", "entertainment"]
 
 
 class TripRequest(BaseModel):
@@ -62,6 +62,10 @@ class TripRequest(BaseModel):
         lat, lon = self.destination_lat, self.destination_lon
         ok = (lat or lon) and abs(lat) <= 90 and abs(lon) <= 180
         return {"near_lat": lat, "near_lon": lon} if ok else {}
+
+    @property
+    def wants_beach(self) -> bool:
+        return "beach" in " ".join([*self.interests, *self.changes]).lower()
 
     @property
     def diet(self) -> str:
