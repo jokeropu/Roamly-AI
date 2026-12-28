@@ -339,9 +339,9 @@ def build_graph(
         emit("agent.finished", "itinerary", summary=summary)
         return {"draft": draft.model_dump(), "rewrites": rewrites, "faults": [], "usage": m.usage()}
 
-    async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]], draft: Draft, known: Rates) -> Rates:
+    async def exchange_rates(trip: TripRequest, results: list[dict[str, Any]], known: Rates) -> Rates:
         rates = dict(known)
-        for currency in currencies_to_convert(trip, results, draft):
+        for currency in currencies_to_convert(trip, results):
             if currency in rates:
                 continue
             res = await tools.call("get_exchange_rate", {"from": currency, "to": CURRENCY})
@@ -354,7 +354,7 @@ def build_graph(
         """Code checks the draft and works out its cost before a model reviews it."""
         emit("agent.started", "costs")
         trip, results, draft = TripRequest(**state["trip"]), state.get("results", []), Draft(**state["draft"])
-        rates = await exchange_rates(trip, results, draft, state.get("rates", {}))
+        rates = await exchange_rates(trip, results, state.get("rates", {}))
         wrong, advice = faults(draft, trip, results, rates)
         may_rewrite = state.get("rewrites", 0) < MAX_REWRITES
         if wrong and not may_rewrite:

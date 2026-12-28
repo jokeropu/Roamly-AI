@@ -234,7 +234,7 @@ def add_dinners(draft: Draft, trip: TripRequest) -> None:
     if _MEALS.search(". ".join(trip.changes)):
         return  # the traveller has a say in the meals, so the writer's version stays
     for day in draft.days[:-1]:
-        if not day.items or any(i.start >= "17:00" and i.kind == "meal" for i in day.items):
+        if not day.items or any(i.start >= "16:00" and i.kind == "meal" for i in day.items):
             continue
         last = day.items[-1]
         start = max(minutes(last.end) + 15, 19 * 60)
@@ -266,6 +266,25 @@ def no_lunch(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> 
         ):
             out.append(f"{day.date} has no lunch. Add one between 11:30 and 14:00, and shorten a long rest around it")
     return out
+
+
+_SLOW = re.compile(r"\b(slow\w*|relax\w*|rest|restful|sleep\w*|easy|late start)\b", re.I)
+
+
+def idle_morning(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> list[str]:
+    """A first day whose morning is spent waiting for the room, although there is a lot to see."""
+    if not draft.days or _SLOW.search(". ".join([*trip.needs, *trip.interests, *trip.changes])):
+        return []
+    items, places = draft.days[0].items, options_by_id(results, "search_places")
+    morning = [i for i in items if i.kind == "rest" and i.end > i.start]
+    waiting = sum(max(0, min(minutes(i.end), 14 * 60) - max(minutes(i.start), 9 * 60)) for i in morning)
+    sights = any(places.get(i.option_id, {}).get("category", "food") != "food" for i in items if i.start < "14:00")
+    if waiting < 120 or sights or not places:
+        return []
+    return [
+        f"{draft.days[0].date}: the traveller waits for hours before the first sight. Visit one or two sights between "
+        "09:00 and 14:00, with lunch near them, and check in at the hotel later that day"
+    ]
 
 
 def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, dict[str, Any]]]:
@@ -394,6 +413,7 @@ def faults(draft: Draft, trip: TripRequest, results: list[dict[str, Any]], rates
         *no_entry,
         *left_out(draft, trip, results),
         *no_lunch(draft, trip, results),
+        *idle_morning(draft, trip, results),
         *early,
         *stops,
         *(cheaper_choices(draft, trip, results, rates) or lost_hours(draft, trip, results)),
