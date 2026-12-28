@@ -298,8 +298,8 @@ class ModelBrain:
         found = await self._ask(
             ClosingDays,
             "You know the opening days of sights. Go through the places one by one: museums, palaces and markets are "
-            "often closed on the same day every week. List each place that is closed to visitors for a whole weekday, with "
-            "its ID and those weekdays. Leave out a place when it is open every day or when you are not sure.",
+            "often closed on the same day every week. List each place that is closed to visitors for a whole weekday, "
+            "with its ID and those weekdays. Leave out a place when it is open every day or when you are not sure.",
             json.dumps({"city": trip.place, "places": places}, ensure_ascii=False),
             m,
         )
