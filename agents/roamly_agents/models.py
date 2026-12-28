@@ -29,7 +29,10 @@ _DIETS = {
 class TripRequest(BaseModel):
     """What the traveller asked for. Leave a field empty when they did not say."""
 
-    on_topic: bool = Field(description="True only for a request to plan a trip that is legal and safe")
+    on_topic: bool = Field(
+        description="True for every request to plan a trip, also when the destination, dates or other details are "
+        "missing, because the app asks for those. False for anything else, and for a trip that is illegal or unsafe"
+    )
     destination_city: str = Field(
         "",
         description="Main city or town to stay in, in its usual English spelling. If only a country, region or island "
