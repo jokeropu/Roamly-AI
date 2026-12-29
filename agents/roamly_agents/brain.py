@@ -199,7 +199,8 @@ class ModelBrain:
         return await self._ask(
             TripRequest,
             f"You read travel requests. Today is {today.isoformat()}. Extract only what the traveller said. "
-            "Do not guess a start date, a trip length or a starting city. When only a country or region is "
+            "Do not guess a start date, a trip length or a starting city. A trip without a destination is still a "
+            "trip request, and the app asks where to go. When only a country or region is "
             "named as the destination, choose its best-known city for visitors and say so in the assumptions. "
             "When a day and month are given without a year, use the next time that date occurs. "
             "A later answer replaces an earlier statement.",

@@ -1,3 +1,6 @@
+import datetime as dt
+from typing import Any
+
 import pytest
 
 from roamly_agents.brain import SampleBrain
@@ -10,6 +13,7 @@ from roamly_agents.planning import (
     faults,
     free_repeats,
     idle_morning,
+    keep_dry,
     left_out,
     lost_hours,
     no_lunch,
@@ -481,3 +485,48 @@ def test_outdoor_sights_change_places_with_a_museum_when_rain_is_likely():
 
     assert len(found(80, "park")) == 1 and first in found(80, "park")[0] and second in found(80, "park")[0]
     assert found(20, "park") == [] and found(80, "museum") == []
+
+
+def test_a_museum_moves_to_the_rainy_day():
+    trip = TRIP.model_copy(update={"days": 4})
+    dates = trip.dates()
+    rows = [
+        {"id": "park", "name": "Park", "category": "nature"},
+        {"id": "museum", "name": "Museum", "category": "museums"},
+    ]
+    base = {"status": "ok", "source": "s", "checked_at": ""}
+
+    def moved(wet: int, dry: int, trip: TripRequest = trip, **hours: Any) -> tuple[bool, list[Day]]:
+        weather = [{"date": dates[wet], "rain_chance": 80}]
+        places = [rows[0], rows[1] | hours]
+        results = [base | {"tool": "search_places", "items": places}, base | {"tool": "get_weather", "items": weather}]
+        plan = [Day(date=d, title="Other", items=[item("09:00", "09:30")]) for d in dates]
+        plan[wet].title, plan[dry].title = "Out in the Park", "Art"
+        plan[wet].items.append(item("10:00", "12:00", option_id="park", note="Bring an umbrella"))
+        plan[dry].items.append(item("14:00", "16:00", option_id="museum", note="Great paintings"))
+        d = Draft(summary="", days=plan)
+        return keep_dry(d, trip, results), d.days
+
+    ok, plan = moved(1, 2)  # two whole days change places
+    assert ok and [d.date for d in plan] == dates and (plan[1].title, plan[2].title) == ("Art", "Out in the Park")
+    assert (plan[1].items[1].option_id, plan[1].items[1].start) == ("museum", "14:00")
+    assert (plan[1].items[1].note, plan[2].items[1].note) == ("Great paintings", "")
+
+    ok, plan = moved(3, 1)  # the last day keeps its times
+    assert ok and (plan[3].items[1].option_id, plan[3].items[1].start) == ("museum", "10:00")
+    assert plan[3].title == "Out in the Museum" and plan[1].items[1].option_id == "park"
+
+    closed = f"{dt.date.fromisoformat(dates[1]):%A}"
+    assert not moved(1, 2, closed_on=[closed])[0]
+    assert not moved(1, 2, trip.model_copy(update={"changes": ["museum on Monday"]}))[0]
+    assert not moved(1, 2, trip.model_copy(update={"interests": ["a museum on the third day"]}))[0]
+
+
+def test_a_trip_that_only_lacks_a_place_is_known():
+    def lacks(**k: Any) -> bool:
+        return TripRequest(on_topic=False, **k).only_lacks_a_place
+
+    assert lacks(days=4, start_date="2027-02-27", origin_city="Dhaka") and lacks(days=4, origin_city="Dhaka")
+    assert not lacks(days=4) and not lacks()
+    assert not lacks(days=4, origin_city="Dhaka", harmful=True)
+    assert not lacks(days=4, origin_city="Dhaka", destination_city="Paris")
