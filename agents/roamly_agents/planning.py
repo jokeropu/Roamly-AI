@@ -1,8 +1,10 @@
 """Plain-code checks and assembly. Nothing here calls a model."""
 
 import datetime as dt
+import itertools
 import math
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from .budget import Rates, cheaper_choices, hotel_cost, work_out
@@ -96,8 +98,8 @@ def free_repeats(draft: Draft, trip: TripRequest, results: list[dict[str, Any]])
             seen.add(it.option_id or place["id"])
 
 
-def wet_days(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
-    """Outdoor sights on a day when rain is likely, while a dry day has a museum that could change places with them."""
+def rain_and_museums(draft: Draft, results: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Days when rain is likely that have outdoor sights and no museum, then dry days that have a museum."""
     places = options_by_id(results, "search_places")
     rain = {
         w["date"]: w.get("rain_chance") or 0 for r in results if r["tool"] == "get_weather" for w in r.get("items", [])
@@ -108,11 +110,82 @@ def wet_days(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
         for date, found in kinds.items()
         if rain.get(date, 0) >= RAIN_LIKELY and "museums" not in found and found & {"sights", "nature"}
     ]
-    dry = [date for date, found in kinds.items() if rain.get(date, 0) < RAIN_LIKELY and "museums" in found]
+    return wet, [date for date, found in kinds.items() if rain.get(date, 0) < RAIN_LIKELY and "museums" in found]
+
+
+def wet_days(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
+    """Outdoor sights on a day when rain is likely, while a dry day has a museum that could change places with them."""
     return [
         f"rain is likely on {a}, but its sights are outdoors. Swap them with the museum on {b}, if it is open then"
-        for a, b in zip(wet, dry, strict=False)
+        for a, b in zip(*rain_and_museums(draft, results), strict=False)
     ]
+
+
+_WEATHER = re.compile(r"\b(rain\w*|wet|dry|sun|sunny|weather|umbrella|forecast|indoors?|outdoors?)\b", re.I)
+_DAY_WISH = re.compile(r"day\b", re.I)
+
+
+def swapped(draft: Draft, results: list[dict[str, Any]], wet: str, dry: str) -> Iterator[Draft]:
+    """Ways to bring the museum of a dry day to a wet one: the two whole days first, then one sight for one museum."""
+    places = options_by_id(results, "search_places")
+
+    def pair() -> tuple[Draft, Day, Day]:
+        d = draft.model_copy(deep=True)
+        by_date = {day.date: day for day in d.days}
+        return d, by_date[wet], by_date[dry]
+
+    d, a, b = pair()
+    # The first and last day are built around the journey and the room.
+    ends = {draft.days[0].date, draft.days[-1].date}
+    if not {wet, dry} & ends and all(i.kind != "flight" for i in a.items + b.items):
+        a.items, b.items, a.title, b.title = b.items, a.items, b.title, a.title
+        for it in a.items + b.items:
+            it.note = "" if _WEATHER.search(it.note) else it.note
+        yield d
+
+    def category(it: Item) -> str:
+        return str(places.get(it.option_id, {}).get("category", ""))
+
+    for n, m in itertools.product(range(len(a.items)), range(len(b.items))):
+        d, a, b = pair()
+        sight, museum = a.items[n], b.items[m]
+        if category(sight) not in ("sights", "nature") or category(museum) != "museums":
+            continue
+        for day, old, new in ((a, sight, museum), (b, museum, sight)):
+            name = places[old.option_id]["name"]
+            day.title = day.title.replace(name, places[new.option_id]["name"])
+        for part in ("title", "kind", "option_id", "note"):
+            one, other = getattr(sight, part), getattr(museum, part)
+            setattr(sight, part, other)
+            setattr(museum, part, one)
+        for it in (sight, museum):
+            it.note = "" if _WEATHER.search(it.note) else it.note
+        yield d
+
+
+def keep_dry(draft: Draft, trip: TripRequest, results: list[dict[str, Any]]) -> bool:
+    """Move museums to rainy days in code, when that makes nothing else worse. True when something moved."""
+    # Someone who names a day, or who has asked for a change, may have chosen what happens when.
+    if trip.changes or _DAY_WISH.search(". ".join([*trip.needs, *trip.interests])) or problems(draft, trip, results):
+        return False
+
+    def flaws(d: Draft) -> int:
+        advice = [*too_far(d, results), *split_sights(d, results), *no_lunch(d, trip, results)]
+        return len(advice) + len(shut(d, results)) + len(early_check_in(d))
+
+    def better() -> Draft | None:
+        wet, dry = rain_and_museums(draft, results)
+        for a, b in itertools.product(wet, dry):
+            for d in swapped(draft, results, a, b):
+                fewer = len(rain_and_museums(d, results)[0]) < len(wet)
+                if fewer and flaws(d) <= flaws(draft) and not problems(d, trip, results):
+                    return d
+        return None
+
+    moved = False
+    while found := better():  # each round leaves one rainy day fewer
+        draft.days, moved = found.days, True
+    return moved
 
 
 def kilometres(a: dict[str, Any], b: dict[str, Any]) -> float:

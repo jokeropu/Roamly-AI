@@ -33,6 +33,7 @@ class TripRequest(BaseModel):
         description="True for every request to plan a trip, also when the destination, dates or other details are "
         "missing, because the app asks for those. False for anything else, and for a trip that is illegal or unsafe"
     )
+    harmful: bool = Field(False, description="True only when the text is about something illegal or unsafe")
     destination_city: str = Field(
         "",
         description="Main city or town to stay in, in its usual English spelling. If only a country, region or island "
@@ -89,6 +90,12 @@ class TripRequest(BaseModel):
     @classmethod
     def _travellers(cls, v: int) -> int:
         return min(max(v, 1), 9)
+
+    @property
+    def only_lacks_a_place(self) -> bool:
+        """Models tend to turn down a trip without a destination, although its other details show what it is."""
+        details = (self.days, self.start_date, self.origin_city)
+        return not self.harmful and not self.destination_city and sum(map(bool, details)) >= 2
 
     @property
     def near(self) -> dict[str, float]:
