@@ -30,6 +30,7 @@ from .planning import (
     early_check_in,
     faults,
     free_repeats,
+    keep_dry,
     open_meals,
     question_text,
     repair,
@@ -163,6 +164,8 @@ def build_graph(
         m = meter(state)
         # Text from the traveller is cleaned here too, because this service must not rely on its caller.
         trip = await brain.understand(clean(state["request_text"]), clean(state.get("answers", [])), now(), m)
+        # The worst that can follow is a question, because nothing is planned without a destination.
+        trip.on_topic = trip.on_topic or trip.only_lacks_a_place
         apply_preferences(trip, clean(state.get("preferences", {})))
         missing = trip.missing(now()) if trip.on_topic else []
         if missing and len(state.get("answers", [])) >= MAX_QUESTIONS:
@@ -356,6 +359,8 @@ def build_graph(
         emit("agent.started", "costs")
         trip, results, draft = TripRequest(**state["trip"]), state.get("results", []), Draft(**state["draft"])
         rates = await exchange_rates(trip, results, state.get("rates", {}))
+        if keep_dry(draft, trip, results):
+            log.info("museums moved to rainy days")
         wrong, advice = faults(draft, trip, results, rates)
         may_rewrite = state.get("rewrites", 0) < MAX_REWRITES
         if wrong and not may_rewrite:

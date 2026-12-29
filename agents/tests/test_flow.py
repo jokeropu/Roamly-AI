@@ -290,3 +290,16 @@ async def test_the_supervisor_says_why_unless_its_words_are_unsafe(harness):
     brain = Says()
     brain.reason = "Book at www.example.com"
     assert (await harness(brain=brain).run())[-1]["data"]["plan"]["team"]["reason"] == ""
+
+
+@pytest.mark.parametrize("harmful", [False, True])
+async def test_a_request_without_a_place_is_asked_about_not_refused(harness, harmful):
+    class Strict(SampleBrain):
+        async def understand(self, *args):
+            trip = await super().understand(*args)
+            return trip.model_copy(update={"on_topic": bool(trip.destination_city), "harmful": harmful})
+
+    h = harness(brain=Strict())
+    last = (await h.run("I want a 4 day trip from Dhaka starting 2027-03-05"))[-1]
+    assert last["type"] == ("run.refused" if harmful else "run.waiting")
+    assert harmful or last["data"]["question"]["missing"] == ["destination"]
