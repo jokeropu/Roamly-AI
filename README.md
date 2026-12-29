@@ -60,6 +60,11 @@ Google may use free-tier content to improve its products, so do not enter person
 Render deletes free databases after about a month. The site sleeps after 15 minutes without visitors, and the next
 visitor waits about a minute. As soon as the container runs, a page says that Roamly is waking up, and opens the site by itself.
 
+During the hours in `KEEP_AWAKE` (`Mon-Sat 10-20 Asia/Kolkata` unless you set it under **Environment**) the site visits
+itself every 10 minutes, so it does not fall asleep, and `.github/workflows/wake.yml` wakes it in the morning. That takes about 270
+of the 750 free hours a month that Render shares between all your free sites. `always` and `off` work too. After 5 minutes
+without visitors (`REST_AFTER_MINUTES`) Roamly leaves the database alone, so that Neon's free compute hours last.
+
 1. At [neon.com](https://neon.com), create a project with **Postgres 17** in the **Singapore** region. Press **Connect**, turn **Connection pooling** off, and copy the address. It holds a password, so keep it private.
 2. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type "Web application". Under **Audience**, press **Publish app**. Otherwise only the test users you list can sign in with Google. Google is optional, because people can also sign up with an email. The client gets its address in step 4.
 3. At [render.com](https://render.com), choose **New > Blueprint** and pick this repository. Paste the Neon address, your Gemini key, and the Google client ID and secret when Render asks for them.

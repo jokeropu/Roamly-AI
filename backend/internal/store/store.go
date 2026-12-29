@@ -168,6 +168,14 @@ func checkLimits(ctx context.Context, tx pgx.Tx, userID string, l Limits) error 
 	return nil
 }
 
+// Busy reports whether a job runs, waits or is due soon. A job that is retried much later can wait for the next visitor.
+func (s *Store) Busy(ctx context.Context) (busy bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM river_job WHERE state IN ('available', 'pending', 'running')
+		    OR (state IN ('retryable', 'scheduled') AND scheduled_at < now() + interval '10 minutes'))`).Scan(&busy)
+	return
+}
+
 // Usage is how much of the daily allowance a user has spent.
 func (s *Store) Usage(ctx context.Context, userID string) (runs, modelCalls int, err error) {
 	err = s.Pool.QueryRow(ctx, `

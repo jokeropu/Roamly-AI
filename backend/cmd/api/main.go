@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/jokeropu/roamly-ai/backend/internal/db"
 	"github.com/jokeropu/roamly-ai/backend/internal/httpapi"
 	"github.com/jokeropu/roamly-ai/backend/internal/mail"
+	"github.com/jokeropu/roamly-ai/backend/internal/rest"
 	"github.com/jokeropu/roamly-ai/backend/internal/runs"
 	"github.com/jokeropu/roamly-ai/backend/internal/store"
 	"github.com/jokeropu/roamly-ai/backend/internal/tracing"
@@ -72,12 +74,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Workers get their own context, so shutdown can stop them in order below.
-	if err := jobs.Start(context.WithoutCancel(ctx)); err != nil {
+	hub := runs.NewHub()
+	stopHub := func() {}
+	background := &rest.Rest{
+		After: time.Duration(cfg.RestAfter) * time.Minute,
+		Start: func() error {
+			// Workers get their own context, so shutdown can stop them in order below.
+			if err := jobs.Start(context.WithoutCancel(ctx)); err != nil {
+				return err
+			}
+			hubCtx, cancel := context.WithCancel(ctx)
+			ended := make(chan struct{})
+			go func() { hub.Listen(hubCtx, pool); close(ended) }()
+			stopHub = func() { cancel(); <-ended }
+			return nil
+		},
+		Stop: func() {
+			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			if err := jobs.StopAndCancel(end); err != nil {
+				slog.Warn("worker rest", "error", err)
+			}
+			stopHub()
+			pool.Reset() // an open connection could be cut off while the database sleeps
+		},
+		Busy: st.Busy,
+	}
+	if err := background.Wake(); err != nil {
 		return err
 	}
-	hub := runs.NewHub()
-	go hub.Listen(ctx, pool)
 
 	var sender mail.Sender
 	switch {
@@ -95,7 +120,17 @@ func run() error {
 		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
 			RedirectURL: cfg.PublicURL + "/api/auth/google/callback"},
 	}
-	front.open(api.Handler())
+	if cfg.KeepAwake != "off" {
+		hours, err := rest.ParseHours(cfg.KeepAwake)
+		if err != nil {
+			return fmt.Errorf("KEEP_AWAKE: %w", err)
+		}
+		front.open(background.Handler(api.Handler()))
+		go background.Watch(ctx)
+		go rest.KeepAwake(ctx, cfg.PublicURL, 10*time.Minute, hours)
+	} else {
+		front.open(api.Handler())
+	}
 	slog.Info("api ready")
 	select {
 	case err = <-fail:

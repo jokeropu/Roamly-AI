@@ -35,6 +35,8 @@ type API struct {
 	BrevoKey           string
 	MailFrom           string
 	IPHeader           string
+	KeepAwake          string // hours, for free hosts that stop a server without visitors
+	RestAfter          int    // minutes without visitors, only with KeepAwake
 }
 
 type Tools struct {
@@ -87,17 +89,19 @@ func LoadAPI() (API, error) {
 		DevLogin:           get("DEV_LOGIN", "false") == "true",
 		Production:         get("APP_ENV", "production") == "production",
 		StaticDir:          get("STATIC_DIR", ""),
+		KeepAwake:          get("KEEP_AWAKE", "off"),
 		MapTiles:           get("MAP_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
 		MapCredit:          get("MAP_CREDIT", "© OpenStreetMap contributors"),
 	}
 	c.BrevoKey, c.MailFrom, c.IPHeader = get("BREVO_API_KEY", ""), get("MAIL_FROM", ""), get("CLIENT_IP_HEADER", "")
-	var err1, err2, err3, err4, err5 error
+	var err1, err2, err3, err4, err5, err6 error
 	c.Workers, err1 = num("RUN_WORKERS", 4)
 	c.RunsPerDay, err2 = num("RUNS_PER_USER_PER_DAY", 20)
 	c.ModelCallsPerUser, err3 = num("MODEL_CALLS_PER_USER_PER_DAY", 250)
 	c.ModelCallsPerDay, err4 = num("MODEL_CALLS_PER_DAY", 1000)
 	c.UnconfirmedRuns, err5 = num("RUNS_PER_UNCONFIRMED_USER_PER_DAY", 3)
-	errs := []error{err1, err2, err3, err4, err5}
+	c.RestAfter, err6 = num("REST_AFTER_MINUTES", 5)
+	errs := []error{err1, err2, err3, err4, err5, err6}
 	if c.MapTiles == "off" {
 		c.MapTiles = ""
 	} else if u, err := url.Parse(c.MapTiles); err != nil || u.Scheme != "https" || !hostRe.MatchString(u.Host) {

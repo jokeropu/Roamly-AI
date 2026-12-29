@@ -1,0 +1,15 @@
+# The live site keeps itself awake during the hours in scripts/start-all.sh, but something has to wake it in the morning.
+name: Wake the live site
+
+on:
+  schedule:
+    - cron: "25,55 4 * * 1-6" # 9:55 and 10:25 in India
+
+permissions: {}
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl --fail --silent --show-error --retry 10 --retry-delay 15 --retry-all-errors --max-time 60 https://roamly-x7zd.onrender.com/healthz

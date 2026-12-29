@@ -13,6 +13,8 @@ AGENT_TOKEN=$(secret) TOOLS_TOKEN=$(secret)
 export AGENT_TOKEN TOOLS_TOKEN
 export AGENT_DATABASE_URL=$DATABASE_URL
 export TOOLS_ADDR=127.0.0.1:8090 TOOLS_URL=http://127.0.0.1:8090/mcp AGENT_URL=http://127.0.0.1:8000
+# Free hosts stop a server that nobody visits. "always" and "off" work too.
+export KEEP_AWAKE="${KEEP_AWAKE:-Mon-Sat 10-20 Asia/Kolkata}"
 export API_ADDR=":${PORT:-8080}" PUBLIC_URL="${PUBLIC_URL:-${RENDER_EXTERNAL_URL:-}}"
 
 api=

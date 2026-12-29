@@ -31,8 +31,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     send_traces = start()
     async with AsyncConnectionPool(
         settings.agent_database_url,
-        min_size=1,
+        # Nothing stays open while nobody plans a trip, so that a free database can sleep.
+        min_size=0,
         max_size=10,
+        max_idle=60,
+        check=AsyncConnectionPool.check_connection,
         open=False,
         kwargs={
             "autocommit": True,
