@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { LogOut, Settings } from "lucide-react";
-import { api, message } from "./api";
+import { api, message, WAKING } from "./api";
 import { ConfirmPage, DevMail, ForgotPage, LoginPage, ResetPage, SignUpPage } from "./AuthPages";
 import { Home, TripsPage } from "./Home";
 import { Landing } from "./Landing";
@@ -15,10 +15,29 @@ import { applyTheme, Mark, savedTheme, Spinner, THEMES } from "./ui";
 /** A shared plan needs no account, so it is decided before anything asks who is signed in. */
 export function App() {
   return (
-    <Routes>
-      <Route path="/shared/:token" element={<SharedPage />} />
-      <Route path="*" element={<Everything />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/shared/:token" element={<SharedPage />} />
+        <Route path="*" element={<Everything />} />
+      </Routes>
+      <WakingNote />
+    </>
+  );
+}
+
+/** Says why a request takes long while free hosting starts Roamly again. */
+function WakingNote() {
+  const [waking, setWaking] = useState(false);
+  useEffect(() => {
+    const change = (e: Event) => setWaking((e as CustomEvent<boolean>).detail);
+    window.addEventListener(WAKING, change);
+    return () => window.removeEventListener(WAKING, change);
+  }, []);
+  if (!waking) return null;
+  return (
+    <div className="waking no-print" role="status">
+      <p>Roamly is waking up. This can take a minute, and then it goes on by itself.</p>
+    </div>
   );
 }
 

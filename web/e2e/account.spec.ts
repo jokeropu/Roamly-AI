@@ -163,3 +163,27 @@ test("a trip is found, filtered and deleted", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Delete trip" }).click();
   await expect(page.getByText("Plans you make are saved here.")).toBeVisible();
 });
+
+test("logging in waits for a site that is asleep", async ({ page }) => {
+  await page.goto("/signup");
+  const email = await signUp(page);
+  await logOut(page);
+  await page.goto("/login");
+  let asleep = true;
+  const host = { status: 502, contentType: "text/html", body: "<title>502</title>" };
+  await page.route(/\/(api\/auth\/login|readyz)$/, (route) => (asleep ? route.fulfill(host) : route.continue()));
+  await logIn(page, email, PASSWORD);
+  await expect(page.getByText("Roamly is waking up.")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  asleep = false;
+  await expect(page.getByRole("heading", { name: "Where to next?" })).toBeVisible();
+  await expect(page.getByText("Roamly is waking up.")).toHaveCount(0);
+
+  // A trip that may have arrived is not sent twice.
+  let sent = 0;
+  await page.route(/\/api\/trips$/, (route) => (route.request().method() === "POST" ? (sent++, route.fulfill(host)) : route.continue()));
+  await page.getByLabel("Where to next?").fill(`3 days in Tokyo from Delhi starting ${date(30)}`);
+  await page.getByRole("button", { name: "Plan my trip" }).click();
+  await expect(page.getByText("Check if it worked")).toBeVisible();
+  expect(sent).toBe(1);
+});
