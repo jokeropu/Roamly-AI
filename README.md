@@ -58,7 +58,7 @@ Google may use free-tier content to improve its products, so do not enter person
 
 `Dockerfile.render` packs all of Roamly into one container, which fits Render's free plan. The database is on Neon, because
 Render deletes free databases after about a month. The site sleeps after 15 minutes without visitors, and the next
-visitor waits about a minute.
+visitor waits about a minute. As soon as the container runs, a page says that Roamly is waking up, and opens the site by itself.
 
 1. At [neon.com](https://neon.com), create a project with **Postgres 17** in the **Singapore** region. Press **Connect**, turn **Connection pooling** off, and copy the address. It holds a password, so keep it private.
 2. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type "Web application". Under **Audience**, press **Publish app**. Otherwise only the test users you list can sign in with Google. Google is optional, because people can also sign up with an email. The client gets its address in step 4.
