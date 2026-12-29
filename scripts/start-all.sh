@@ -17,9 +17,17 @@ export API_ADDR=":${PORT:-8080}" PUBLIC_URL="${PUBLIC_URL:-${RENDER_EXTERNAL_URL
 
 python=/app/.venv/bin/python
 $python - <<'PY'
-import os, psycopg
-with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
-    db.execute("CREATE SCHEMA IF NOT EXISTS agent")
+import os, sys, time, psycopg
+# A free database sleeps when nobody uses it, and can refuse the first connections while it wakes up.
+for left in range(9, -1, -1):
+    try:
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, connect_timeout=10) as db:
+            db.execute("CREATE SCHEMA IF NOT EXISTS agent")
+        break
+    except psycopg.OperationalError as e:
+        if not left:
+            sys.exit(f"The database cannot be reached: {type(e).__name__}")
+        time.sleep(3)
 PY
 
 api=
