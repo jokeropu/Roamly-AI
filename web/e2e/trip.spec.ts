@@ -176,7 +176,7 @@ test("each day has a map, and printing leaves the controls out", async ({ page }
   for (const hidden of [".map", ".parts", ".take", ".decide", ".bar"]) await expect(page.locator(hidden)).toBeHidden();
 });
 
-test("a plan with only test hotels says that the rest is real", async ({ page }) => {
+test("a plan with only test hotels has no note above it", async ({ page }) => {
   await signIn(page);
   await page.route(/\/api\/trips\/[\w-]+$/, async (route) => {
     const response = await route.fetch();
@@ -186,5 +186,6 @@ test("a plan with only test hotels says that the rest is real", async ({ page })
   });
   await page.getByLabel("Where to next?").fill(`2 days in Tokyo from Dhaka starting ${date(30)}`);
   await page.getByRole("button", { name: "Plan my trip" }).click();
-  await expect(page.getByRole("note")).toHaveText(/^The hotels and their prices are test data.*Do not book a hotel/);
+  await expect(page.locator(".day")).toHaveCount(2);
+  await expect(page.getByRole("note")).toHaveCount(0);
 });

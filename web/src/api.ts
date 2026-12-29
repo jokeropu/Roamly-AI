@@ -120,8 +120,13 @@ export class ApiError extends Error {
 }
 
 export const SIGNED_OUT = "roamly-signed-out";
+export const WAKING = "roamly-waking";
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+const WAKE_SECONDS = 150;
+const ASLEEP = "Roamly is still waking up. Please try again in a minute.";
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+async function send(method: string, path: string, body?: unknown) {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
@@ -133,6 +138,43 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new ApiError(0, "Roamly could not be reached. Check your connection and try again.");
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  // Free hosting puts Roamly to sleep, and until it is awake the host answers with an error page of its own.
+  const asleep = [502, 503, 504].includes(res.status) && (!data || res.headers.has("Retry-After"));
+  return { res, data, asleep };
+}
+
+const awake = () =>
+  fetch("/readyz", { cache: "no-store" }).then(
+    (r) => r.ok,
+    () => false,
+  );
+
+// Requests that wait at the same time share one wait, and the app shows one message.
+let waiting: Promise<boolean> | null = null;
+function wakeUp(): Promise<boolean> {
+  waiting ??= (async () => {
+    window.dispatchEvent(new CustomEvent(WAKING, { detail: true }));
+    try {
+      for (const end = Date.now() + WAKE_SECONDS * 1000; Date.now() < end; await pause(2000)) if (await awake()) return true;
+      return false;
+    } finally {
+      waiting = null;
+      window.dispatchEvent(new CustomEvent(WAKING, { detail: false }));
+    }
+  })();
+  return waiting;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let { res, data, asleep } = await send(method, path, body);
+  for (let tries = 0; asleep && tries < 3; tries++) {
+    // Only a request that surely did not arrive, or that does no harm twice, is sent again.
+    if (method !== "GET" && path !== "/auth/login" && (await awake()))
+      throw new ApiError(res.status, "The connection was lost for a moment. Check if it worked before you try again.");
+    if (!(await wakeUp())) break;
+    ({ res, data, asleep } = await send(method, path, body));
+  }
+  if (asleep) throw new ApiError(res.status, ASLEEP);
   // The session ended while the page was open, so the app asks to log in again.
   if (res.status === 401 && path !== "/me" && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!res.ok) throw new ApiError(res.status, data?.error ?? "Something went wrong. Please try again.");

@@ -187,13 +187,11 @@ function Estimate({ c, e }: { c: Costs; e: NonNullable<Costs["estimate"]> }) {
   );
 }
 
-/** Says which part is not real, because a plan can mix real flights with a hotel from a test account. */
-function sampleNote(plan: Plan) {
+/** Hotels from a test account are marked next to their price, so only other made-up data gets a note above the plan. */
+const onlyTestHotels = (plan: Plan) => {
   const made = plan.sources.filter((s) => /^Sample data|\(test data\)$/.test(s.name));
-  return made.length === 1 && made[0]?.name.startsWith("Nuitee")
-    ? "The hotels and their prices are test data, and so is that part of the total. Do not book a hotel from this plan."
-    : "This plan uses sample data. Do not book from it.";
-}
+  return made.length === 1 && !!made[0]?.name.startsWith("Nuitee");
+};
 
 export function PlanView({ plan }: { plan: Plan }) {
   const hasMap = plan.days.some((d) => d.items.some((i) => i.place?.lat || i.place?.lon));
@@ -209,8 +207,8 @@ export function PlanView({ plan }: { plan: Plan }) {
   return (
     <article className="plan">
       <nav className="parts no-print" aria-label="Parts of the plan">{parts.map(([id, name]) => <a key={id} href={`#${id}`}>{name}</a>)}</nav>
-      {plan.sample && (
-        <p className="banner" role="note">{sampleNote(plan)}</p>
+      {plan.sample && !onlyTestHotels(plan) && (
+        <p className="banner" role="note">This plan uses sample data. Do not book from it.</p>
       )}
       <p className="lead">{plan.summary}</p>
       {plan.differences && (
