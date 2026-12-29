@@ -45,6 +45,11 @@ func run() error {
 		return err
 	}
 	defer sendTraces()
+	front := &waking{}
+	srv := &http.Server{Addr: cfg.Addr, Handler: front, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	fail := make(chan error, 1)
+	go func() { fail <- srv.ListenAndServe() }()
+	slog.Info("api listening", "addr", cfg.Addr)
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -90,10 +95,8 @@ func run() error {
 		Auth: &auth.Auth{Store: st, Secure: cfg.Production, ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
 			RedirectURL: cfg.PublicURL + "/api/auth/google/callback"},
 	}
-	srv := &http.Server{Addr: cfg.Addr, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
-	fail := make(chan error, 1)
-	go func() { fail <- srv.ListenAndServe() }()
-	slog.Info("api listening", "addr", cfg.Addr)
+	front.open(api.Handler())
+	slog.Info("api ready")
 	select {
 	case err = <-fail:
 	case <-ctx.Done():

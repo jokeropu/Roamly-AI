@@ -27,10 +27,14 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	for i := 0; ; i++ {
-		if err = pool.Ping(ctx); err == nil {
+		// A sleeping database can leave the first connection hanging.
+		try, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err = pool.Ping(try)
+		cancel()
+		if err == nil {
 			return pool, nil
 		}
-		if i == 20 {
+		if i == 30 {
 			pool.Close()
 			return nil, fmt.Errorf("connect to database: %w", err)
 		}
