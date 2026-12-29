@@ -113,6 +113,15 @@ def rain_and_museums(draft: Draft, results: list[dict[str, Any]]) -> tuple[list[
     return wet, [date for date, found in kinds.items() if rain.get(date, 0) < RAIN_LIKELY and "museums" in found]
 
 
+def wrong_sun(draft: Draft) -> None:
+    """Take out notes about a sunset in the afternoon or a sunrise after breakfast."""
+    for it in (i for d in draft.days for i in d.items):
+        if (it.end < "17:00" and "sunset" in it.note.casefold()) or (
+            it.start >= "09:00" and "sunrise" in it.note.casefold()
+        ):
+            it.note = ""
+
+
 def wet_days(draft: Draft, results: list[dict[str, Any]]) -> list[str]:
     """Outdoor sights on a day when rain is likely, while a dry day has a museum that could change places with them."""
     return [
@@ -393,6 +402,9 @@ def idle_morning(draft: Draft, trip: TripRequest, results: list[dict[str, Any]])
     ]
 
 
+_GO_BACK = re.compile(r"\b(hotel|return|go back|going back|head back|back to|back in)\b", re.I)
+
+
 def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, dict[str, Any]]]:
     """Lunches and dinners without a restaurant, each with the stop before it, else the one after it, else the hotel."""
     places = options_by_id(results, "search_places")
@@ -408,8 +420,11 @@ def open_meals(draft: Draft, results: list[dict[str, Any]]) -> list[tuple[Item, 
             if it.kind != "meal" or it.option_id in places or not _ANY_MEAL.fullmatch(it.title.strip()):
                 continue
             near = [p for n, p in stops if n < i][-1:] + [p for _, p in stops[:1]]
+            room = [hotel] if hotel.get("lat") and hotel.get("lon") else []
+            since = day.items[max([n for n, _ in stops if n < i], default=-1) + 1 : i]
+            went_back = any(x.kind in ("transport", "rest") and _GO_BACK.search(x.title) for x in since)
             # On the day of arrival there may be no stop yet.
-            near += [hotel] if hotel.get("lat") and hotel.get("lon") else []
+            near = room + near if went_back else near + room
             if near:
                 out.append((it, near[0]))
     return out
