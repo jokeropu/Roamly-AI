@@ -27,6 +27,7 @@ from roamly_agents.planning import (
     split_sights,
     too_far,
     wet_days,
+    wrong_sun,
 )
 
 from .conftest import TODAY, FakeTools
@@ -530,3 +531,25 @@ def test_a_trip_that_only_lacks_a_place_is_known():
     assert not lacks(days=4) and not lacks()
     assert not lacks(days=4, origin_city="Dhaka", harmful=True)
     assert not lacks(days=4, origin_city="Dhaka", destination_city="Paris")
+
+
+@pytest.mark.parametrize(
+    ("title", "place"),
+    [("Return to Hotel", "Inn"), ("Return to Kathmandu", "Inn"), ("Travel", "Temple"), ("Coffee break", "Temple")],
+)
+def test_dinner_after_going_back_is_near_the_hotel(title, place):
+    base = {"status": "ok", "source": "s", "checked_at": ""}
+    temple = {"id": "t", "name": "Temple", "category": "sights", "lat": 27.67, "lon": 85.43}
+    inn = {"id": "h", "name": "Inn", "lat": 27.71, "lon": 85.31}
+    results = [base | {"tool": "search_places", "items": [temple]}, base | {"tool": "search_hotels", "items": [inn]}]
+    back, dinner = item("17:00", "18:00", kind="transport"), item("19:00", "20:00", kind="meal")
+    back.title, dinner.title = title, "Dinner nearby"
+    d = Draft(summary="", hotel_id="h", days=days(item("14:00", "16:00", option_id="t"), back, dinner))
+    assert [p["name"] for _, p in open_meals(d, results)] == [place]
+
+
+def test_an_afternoon_has_no_sunset():
+    early, late = (item(a, b, note="Watch the sunset") for a, b in (("14:15", "16:30"), ("16:30", "18:30")))
+    dawn, noon = (item(a, b, note="See the sunrise") for a, b in (("05:30", "07:00"), ("11:00", "12:00")))
+    wrong_sun(Draft(summary="", days=days(dawn, noon, early, late)))
+    assert [i.note for i in (dawn, noon, early, late)] == ["See the sunrise", "", "", "Watch the sunset"]
