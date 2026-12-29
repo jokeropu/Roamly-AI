@@ -36,6 +36,7 @@ from .planning import (
     repair,
     seat,
     shut,
+    wrong_sun,
 )
 from .toolbox import Toolbox
 from .tracing import traced
@@ -391,6 +392,7 @@ def build_graph(
         """Code finds a restaurant next to the stop before each open meal. The writer only knows those in the centre."""
         trip, draft = TripRequest(**state["trip"]), Draft(**state["draft"])
         free_repeats(draft, trip, state.get("results", []))
+        wrong_sun(draft)
         add_dinners(draft, trip)
         used = {i.option_id for d in draft.days for i in d.items}
         found = []
